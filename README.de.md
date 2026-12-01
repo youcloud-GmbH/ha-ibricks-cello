@@ -1,8 +1,8 @@
-# iBricks Cello für Home Assistant
+# iBricks Cello V2 für Home Assistant
 
 [English](README.md)
 
-Mit dieser unabhängigen Community-Integration bedienst du Leuchten, Storen und Raumthermostate deiner iBricks-Cello-Wandschalter direkt über das lokale Netzwerk. Auch wenn du am Wandschalter schaltest, übernimmt Home Assistant den gemeldeten Zustand. Über die HomeKit Bridge kannst du dieselben Geräte in Apple Home nutzen.
+Diese Integration unterstützt ausschliesslich die Wandschalter **iBricks Cello V2** mit Display und vier physischen Tasten. Damit steuerst du Leuchten, Storen und Raumthermostate über Home Assistant. Der Cello Touch besitzt die dafür benötigte lokale REST-Schnittstelle nicht. Einrichtung und Betrieb laufen lokal über dein WLAN. Ein myiBricks-Konto oder eine Cloud-Verbindung brauchst du dafür nicht.
 
 | Funktion am Cello | Darstellung in Home Assistant |
 | --- | --- |
@@ -11,9 +11,19 @@ Mit dieser unabhängigen Community-Integration bedienst du Leuchten, Storen und 
 | Raumthermostat | Isttemperatur, Solltemperatur und die vom aktiven Regler gemeldeten Heiz- oder Kühlmodi. Unterstützt das Gerät die Sollwertvorgabe, lassen sich 16 bis 28 °C in Schritten von 0,5 °C einstellen. |
 | Zentralbefehle | «Alles aus», «Alle Storen auf» und «Alle Storen ab» sind standardmässig deaktivierte Schalter. Beim Einschalten senden sie den jeweiligen Befehl einmal und springen wieder auf «Aus». |
 
+## Jeden Cello V2 mit dem WLAN verbinden
+
+Für jeden Schalter, der noch nicht in deinem Heim-WLAN ist, gehst du mit dem Handy direkt zum Schalter.
+
+1. Halte die beiden unteren Tasten mindestens drei Sekunden lang gedrückt und wähle auf dem Display **Handy koppeln**.
+2. Scanne den ersten QR-Code, um das Handy mit dem temporären WLAN des Schalters zu verbinden. Meldet das Handy «Kein Internet», bleib verbunden. Scanne den zweiten QR-Code, um die lokale Einrichtungsseite zu öffnen.
+3. Tippe auf **Jetzt erledigen**, wähle dein Heim-WLAN und gib das WLAN-Passwort ein. Tippe auf **Speichern** und dann auf **Neu starten**. Die Registrierung bei der myiBricks-Cloud kannst du überspringen.
+
+Wiederhole das bei den übrigen Schaltern. Sobald sie im WLAN sind, kann Home Assistant sie erkennen. [Bebilderte Anleitung von iBricks](https://www.ibricks.ch/cellov2webmanual)
+
 ## Kompatibilität
 
-Benötigt Home Assistant Core 2026.8.0 oder neuer. Getestet mit Core 2026.8.0 und 2026.11.3. Bei einem Cello 2S erscheinen beide aktiven Storenkanäle einzeln. Ein 2R1H mit aktivem Heizungsregler liefert seine Relais als Leuchten und den Raumthermostat. Welche Funktionen ein Modul bietet, liest die Integration direkt über dessen lokale REST-Schnittstelle aus. Ein iBricks-Cloud-Konto ist dafür nicht nötig. Home Assistant muss das Modul unter seiner privaten IPv4-Adresse per HTTP erreichen können. Zum Prüfen kannst du `http://<cello-ip>/rest` für den Zustand und `http://<cello-ip>/help` für die unterstützten Befehle öffnen.
+Benötigt Home Assistant Core 2026.8.0 oder neuer. Getestet mit Core 2026.8.0 und 2026.11.3. Bei einem Cello 2S erscheinen beide aktiven Storenkanäle einzeln. Ein 2R1H mit aktivem Heizungsregler liefert seine Relais als Leuchten und den Raumthermostat. Welche Funktionen ein Modul bietet, liest die Integration direkt über dessen lokale REST-Schnittstelle aus. Home Assistant muss das Modul unter seiner privaten IPv4-Adresse per HTTP erreichen können. Zum Prüfen kannst du `http://<cello-ip>/rest` für den Zustand und `http://<cello-ip>/help` für die unterstützten Befehle öffnen.
 
 <!-- ha-marketplace:exclude-start -->
 
@@ -31,9 +41,8 @@ Für die manuelle Installation kopierst du `custom_components/ibricks_cello` aus
 
 ## Cellos einrichten
 
-1. Verbinde die Cello-Module mit dem WLAN.
-2. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen**, wähle **iBricks Cello** und bestätige die automatische Erkennung. Diesen Schritt brauchst du pro Installation nur einmal.
-3. Auf der Geräteseite eines erkannten Cellos findest du seine Entitäten. Dort kannst du bei Bedarf das Nachtlicht oder einzelne Zentralbefehle aktivieren. Möchtest du die Zentralbefehle im ganzen Haus nur einmal anzeigen, aktiviere sie bei einem einzigen Cello.
+1. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen**, wähle **iBricks Cello** und bestätige die automatische Erkennung. Diesen Schritt brauchst du pro Installation nur einmal.
+2. Auf der Geräteseite eines erkannten Cellos findest du seine Entitäten. Dort kannst du bei Bedarf das Nachtlicht oder einzelne Zentralbefehle aktivieren. Möchtest du die Zentralbefehle im ganzen Haus nur einmal anzeigen, aktiviere sie bei einem einzigen Cello.
 
 Home Assistant erfährt die aktuelle IP-Adresse über DHCP oder über aktive Client-Tracker einer vorhandenen UniFi-Integration. Die Gerätekennung aus der REST-Antwort muss zur beobachteten MAC-Adresse passen. Dadurch bleiben die Entitäten auch nach einem IP-Wechsel demselben Cello zugeordnet. Fehlt ein Modul, wähle **Integration hinzufügen → iBricks Cello** erneut und suche seine MAC-Adresse in der Liste beobachteter Geräte. Fehlt es auch dort, prüfe, ob Home Assistant DHCP-Meldungen oder den UniFi-Client sieht und das Modul im Netzwerk erreicht.
 
@@ -43,9 +52,9 @@ Der Cello meldet die Höhe in `act_pos` und die Lamellenstellung in `act_lam`. H
 
 Für Zwischenhöhen nutzt die Integration die gemeldete Position, die kalibrierten Fahrzeiten und die Befehle Auf, Ab und Stopp. Ein Neigungsregler setzt eine gültige Neigungsrückmeldung, Öffnungs- und Schliesszeiten der Lamellen von jeweils höchstens zehn Sekunden und dieselben drei Befehle voraus. Die Integration bewegt die Lamellen für die berechnete Dauer und liest die erreichte Stellung zurück. Bei kurzen Bewegungen beeinflusst die WLAN-Laufzeit die Genauigkeit. Fehlt ein Regler, prüfe die Kalibrierung dieses Kanals am Cello.
 
-## Apple Home
+## Apple Home (optional)
 
-Gib die gewünschten Leuchten, Storen und Thermostate über die **HomeKit Bridge** von Home Assistant frei. Aktivierte Zentralbefehle lassen sich als Schalter hinzufügen. Wenn eine vorhandene Bridge einzelne Entitäten filtert, ergänze die gewünschten Cello-Entitäten im Filter. [Anleitung zur HomeKit Bridge](https://www.home-assistant.io/integrations/homekit/)
+Wenn du die Geräte auch in Apple Home bedienen möchtest, gib ihre Entitäten über die HomeKit Bridge von Home Assistant frei. [Anleitung zur HomeKit Bridge](https://www.home-assistant.io/integrations/homekit/)
 
 ## Umstieg von 1.x
 

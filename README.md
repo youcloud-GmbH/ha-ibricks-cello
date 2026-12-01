@@ -1,8 +1,8 @@
-# iBricks Cello for Home Assistant
+# iBricks Cello V2 for Home Assistant
 
 [Deutsch](README.de.md)
 
-Control the lights, blinds and room thermostats on iBricks Cello wall controllers from Home Assistant. This independent community integration communicates directly with each Cello on your local network. Changes made at the wall are reflected in Home Assistant and can also appear in Apple Home.
+This integration supports **iBricks Cello V2** wall controllers with a display and four physical buttons. Home Assistant controls their lights, blinds and room thermostats over Wi-Fi. The integration uses the built-in REST interface, which the Cello Touch lacks. Setup and operation work over your local Wi-Fi without a myiBricks account or cloud connection.
 
 | Cello function | What you get in Home Assistant |
 | --- | --- |
@@ -11,9 +11,19 @@ Control the lights, blinds and room thermostats on iBricks Cello wall controller
 | Room thermostat | Measured temperature, setpoint and the heating or cooling modes reported by the active controller. If supported, the setpoint can be changed from 16 to 28 °C in 0.5 °C steps. |
 | Central commands | “All off”, “All blinds up” and “All blinds down” appear as switches, disabled by default. Turning one on sends the command once and the switch returns to off. |
 
+## Connect each Cello V2 to Wi-Fi
+
+For each switch that has not yet joined your home Wi-Fi, take your phone to the switch and follow these steps.
+
+1. Hold both lower buttons for at least three seconds. Choose **Handy koppeln** (pair phone) on the display.
+2. Scan the first QR code to join the switch’s temporary Wi-Fi. Stay connected if your phone reports that this network has no internet. Scan the second QR code to open the local setup page.
+3. Tap **Jetzt erledigen**, choose your home Wi-Fi and enter its password. Select **Speichern**, then **Neu starten** to restart the switch. You can skip the myiBricks cloud registration.
+
+Repeat for the other switches. Home Assistant can discover them once they are on the network. [Illustrated Cello V2 guide (German)](https://www.ibricks.ch/cellov2webmanual)
+
 ## Compatibility
 
-Requires Home Assistant Core 2026.8.0 or later. Tested with Core 2026.8.0 and 2026.11.3. On a Cello 2S, both active blind channels appear as separate covers. A 2R1H with an active heating controller exposes its relay lights and thermostat. The integration determines the available controls from each module’s local REST interface, without an iBricks cloud account. Home Assistant must be able to reach the Cello over HTTP on its private IPv4 address. To check a module, open `http://<cello-ip>/rest` for its status and `http://<cello-ip>/help` for its supported commands.
+Requires Home Assistant Core 2026.8.0 or later. Tested with Core 2026.8.0 and 2026.11.3. On a Cello 2S, both active blind channels appear as separate covers. A 2R1H with an active heating controller exposes its relay lights and thermostat. The integration determines the available controls from each module’s local REST interface. Home Assistant must be able to reach the Cello over HTTP on its private IPv4 address. To check a module, open `http://<cello-ip>/rest` for its status and `http://<cello-ip>/help` for its supported commands.
 
 <!-- ha-marketplace:exclude-start -->
 
@@ -31,9 +41,8 @@ For a manual installation, copy `custom_components/ibricks_cello` from this repo
 
 ## Discover your Cellos
 
-1. Connect each Cello to Wi-Fi.
-2. Go to **Settings → Devices & services → Add integration**, choose **iBricks Cello** and confirm discovery. Do this once for the installation.
-3. Open a discovered Cello to see its entities. To expose a night light or a central command, enable that entity on the device page. Enable central commands on just one Cello if you want one set of controls for the house.
+1. Go to **Settings → Devices & services → Add integration**, choose **iBricks Cello** and confirm discovery. Do this once for the installation.
+2. Open a discovered Cello to see its entities. To expose a night light or a central command, enable that entity on the device page. Enable central commands on just one Cello if you want one set of controls for the house.
 
 Home Assistant learns the current IP from DHCP or from online client trackers in an existing UniFi integration. The Cello’s REST identity must match the observed MAC address. This lets entities follow a module when its DHCP address changes. If a module is missed, add **iBricks Cello** a second time and choose its MAC from the observed devices. If it is absent from that list, check DHCP visibility or the UniFi client tracker and verify that Home Assistant can reach the module.
 
@@ -43,9 +52,9 @@ The Cello reports height in `act_pos` and slat tilt in `act_lam`. Home Assistant
 
 Intermediate height uses the reported position, calibrated travel times and the Cello’s up/down/stop commands. A tilt control requires a valid tilt reading, calibrated opening and closing times of up to ten seconds each, and up/down/stop support. The integration drives the slats for the calculated time, then reads back the result. Wi-Fi latency affects short movements. If a slider is missing, check that channel’s calibration on the Cello.
 
-## Apple Home
+## Apple Home (optional)
 
-Use Home Assistant’s **HomeKit Bridge** to share the desired lights, covers and thermostats with Apple Home. Include any enabled central switches you also want to use. For an existing bridge that filters by entity, add the Cello entities to its filter. [HomeKit Bridge setup](https://www.home-assistant.io/integrations/homekit/)
+To use these devices in Apple Home, share their entities through Home Assistant’s HomeKit Bridge. [HomeKit Bridge setup](https://www.home-assistant.io/integrations/homekit/)
 
 ## Upgrading from 1.x
 
