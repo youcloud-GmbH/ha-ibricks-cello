@@ -4,6 +4,11 @@
   "after_dependencies": [
     "switch_as_x"
   ],
+  "categories": [
+    "lighting.lighting_systems",
+    "blinds_curtains",
+    "climate.thermostats_heating"
+  ],
   "codeowners": [
     "@realmuster"
   ],
