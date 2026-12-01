@@ -46,6 +46,12 @@ Für die manuelle Installation kopierst du `custom_components/ibricks_cello` aus
 
 Home Assistant erfährt die aktuelle IP-Adresse über DHCP oder über aktive Client-Tracker einer vorhandenen UniFi-Integration. Die Gerätekennung aus der REST-Antwort muss zur beobachteten MAC-Adresse passen. Dadurch bleiben die Entitäten auch nach einem IP-Wechsel demselben Cello zugeordnet. Fehlt ein Modul, wähle **Integration hinzufügen → iBricks Cello** erneut und suche seine MAC-Adresse in der Liste beobachteter Geräte. Fehlt es auch dort, prüfe, ob Home Assistant DHCP-Meldungen oder den UniFi-Client sieht und das Modul im Netzwerk erreicht.
 
+## Licht schalten
+
+Home Assistant kann Relais-, Dimmer- und einfache Storenbefehle sofort senden, wenn es den Cello in den letzten drei Sekunden bestätigt hat und die IP-Adresse weiterhin eindeutig zur MAC-Adresse passt. Andernfalls prüft HA das Gerät vor dem Senden. Bei widersprüchlicher Zuordnung blockiert es den Befehl.
+
+Bei Relais und Dimmern übernimmt HA den Gerätestatus aus der Befehlsantwort, wenn sie vollständig ist und den gewünschten Zustand bestätigt. Bei leerer, unvollständiger oder veralteter Antwort fragt HA den Status separat ab. Sobald der vorherige Befehl bestätigt ist, kann der nächste Tastendruck am selben Cello verarbeitet werden.
+
 ## Storenhöhe und Lamellenneigung
 
 Der Cello meldet die Höhe in `act_pos` und die Lamellenstellung in `act_lam`. Home Assistant fragt den Zustand im Ruhezustand etwa alle zwei Sekunden ab, während einer gemeldeten Fahrt etwa jede Sekunde. Bei 2S und 1R1S1H mit Firmware 1.1.2920 rechnet die Integration den gemeldeten Schliessgrad in Prozent offen um.

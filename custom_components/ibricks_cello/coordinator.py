@@ -26,6 +26,7 @@ from .discovery import address_matches
 _LOGGER = logging.getLogger(__name__)
 _IDLE_INTERVAL = timedelta(seconds=2)
 _MOVING_INTERVAL = timedelta(seconds=1)
+_COMMAND_STATUS_MAX_AGE = 3.0
 _FEEDBACK_INTERVAL = 0.5
 _MAX_SLAT_SECONDS = 10
 _MAX_TRAVEL_SECONDS = 15 * 60
@@ -58,36 +59,41 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
         self._movements: dict[int, _Movement] = {}
         self._identity_lost = False
         self._last_observation = 0.0
+        self._observed_host: str | None = None
         # Central commands affect other Cellos. Serialize new starts against the
         # cancellation of their pending stops; ordinary polling remains concurrent.
         self._admission = hass.data.setdefault(f"{DOMAIN}_shutter_control_lock", asyncio.Lock())
         self._closing = False
         entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._on_stop))
 
-    def _check_address(self) -> None:
-        if address_matches(self.hass, self._mac, self.client.host) is False:
+    def _check_address(self) -> bool | None:
+        owner_matches = address_matches(self.hass, self._mac, self.client.host)
+        if owner_matches is False:
             raise NotCelloError("The configured Cello no longer owns this address")
+        return owner_matches
 
     def _check_identity(self, status: CelloStatus) -> None:
         self._check_address()
         if status.mac != self._mac or status.model != self._model:
             raise NotCelloError("The REST response does not identify the configured Cello")
 
-    def _set_poll_interval(self, status: CelloStatus) -> None:
+    def _record_observation(self, status: CelloStatus) -> None:
+        self._observed_host = self.client.host
+        self._last_observation = self.hass.loop.time()
+        self._identity_lost = False
         moving = any(s.state in ("up", "down") for s in status.shutters.values())
         self.update_interval = _MOVING_INTERVAL if moving else _IDLE_INTERVAL
 
     async def _read(self) -> CelloStatus:
-        self._check_address()
+        self._observed_host = None
         try:
+            self._check_address()
             status = await self.client.async_read()
             self._check_identity(status)
         except NotCelloError:
             self._identity_lost = True
             raise
-        self._identity_lost = False
-        self._last_observation = self.hass.loop.time()
-        self._set_poll_interval(status)
+        self._record_observation(status)
         return status
 
     async def _async_update_data(self) -> CelloStatus:
@@ -103,13 +109,25 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
             self.async_set_updated_data(status)
             return status
 
-    async def _async_command(self, command: Callable[..., Awaitable[CelloStatus]], *args) -> None:
+    async def _async_command(
+        self, command: Callable[..., Awaitable[CelloStatus]], *args, reuse_status: bool = False
+    ) -> None:
         async with self._lock:
             if self._closing:
                 raise HomeAssistantError("Die Integration wird beendet.")
+            observed_host = self._observed_host
+            # Only a completed readback can make this observation reusable again.
+            self._observed_host = None
             try:
-                self._check_address()
-                status = await command(*args, check_identity=self._check_identity)
+                owner_matches = self._check_address()
+                if (
+                    reuse_status and owner_matches is True and self.last_update_success
+                    and observed_host == self.client.host
+                    and self.hass.loop.time() - self._last_observation <= _COMMAND_STATUS_MAX_AGE
+                ):
+                    status = await command(*args, status=self.data, check_identity=self._check_identity)
+                else:
+                    status = await command(*args, check_identity=self._check_identity)
                 self._check_identity(status)
             except UnsupportedControlError as err:
                 raise ServiceValidationError(str(err)) from err
@@ -118,14 +136,14 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
                     self._identity_lost = True
                 self.async_set_update_error(err)
                 raise HomeAssistantError(str(err)) from err
-            self._set_poll_interval(status)
+            self._record_observation(status)
             self.async_set_updated_data(status)
 
     async def async_set_relay(self, channel: int, on: bool) -> None:
-        await self._async_command(self.client.async_set_relay, channel, on)
+        await self._async_command(self.client.async_set_relay, channel, on, reuse_status=True)
 
     async def async_set_dimmer(self, channel: int, percent: int) -> None:
-        await self._async_command(self.client.async_set_dimmer, channel, percent)
+        await self._async_command(self.client.async_set_dimmer, channel, percent, reuse_status=True)
 
     async def async_set_temperature(self, value: float, mode: str | None = None) -> None:
         await self._async_command(self.client.async_set_temperature, value, mode)
@@ -168,7 +186,7 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
             if (interrupted and self.last_update_success and direction == "stop"
                     and shutter and shutter.state == "stop"):
                 return
-            await self._async_command(self.client.async_shutter, channel, direction)
+            await self._async_command(self.client.async_shutter, channel, direction, reuse_status=True)
 
     async def async_press_central(self, command: str) -> None:
         if command not in {"allup", "alldown"}:

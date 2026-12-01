@@ -336,7 +336,10 @@ class CelloClient:
         self._commands: Commands = {}
         self._help_until = 0.0
 
-    async def _request(self, path: str, *, action: bool = False) -> bytes:
+    async def _request(
+        self, path: str, *, action: bool = False, read_action_body: bool = False
+    ) -> bytes:
+        accepted = False
         try:
             async with self._session.get(
                 f"http://{self.host}/{path}",
@@ -346,16 +349,22 @@ class CelloClient:
             ) as response:
                 if response.status != 200:
                     raise CelloError(f"Cello returned HTTP {response.status}")
-                if action:
+                accepted = True
+                if action and not read_action_body:
                     # Accept headers without waiting for a full JSON/HTML body before a timed stop.
                     return b""
                 body = bytearray()
                 async for chunk in response.content.iter_chunked(8192):
                     if len(body) + len(chunk) > _MAX_BYTES:
+                        if read_action_body:
+                            return b""
                         raise CelloError("Cello response exceeds size limit")
                     body.extend(chunk)
                 return bytes(body)
         except (ClientError, asyncio.TimeoutError) as err:
+            if accepted and read_action_body:
+                # The device accepted the write. Confirm a broken body with a read only.
+                return b""
             if action:
                 raise CelloError(
                     "Cello command delivery is unconfirmed. The action may have run."
@@ -374,8 +383,13 @@ class CelloClient:
             self._help_until = monotonic() + _HELP_INTERVAL
         return parse_status(data, self._commands)
 
-    async def _verified(self, check_identity: IdentityCheck | None) -> CelloStatus:
-        status = await self.async_read()
+    async def _verified(
+        self, check_identity: IdentityCheck | None, status: CelloStatus | None = None
+    ) -> CelloStatus:
+        if status is None:
+            status = await self.async_read()
+        elif self.expected_mac and self.expected_mac != status.mac:
+            raise NotCelloError("Cello MAC does not match the configured device")
         if check_identity:
             check_identity(status)
         return status
@@ -390,24 +404,71 @@ class CelloClient:
         await self._write(name, value)
         return await self._verified(check_identity)
 
-    async def async_set_relay(
-        self, channel: int, on: bool, *, check_identity: IdentityCheck | None = None
+    def _light_response(self, body: bytes, before: CelloStatus) -> CelloStatus | None:
+        """Recognise a full status document returned by a light command."""
+        try:
+            data = _status_document(body)
+        except NotCelloError:
+            return None
+        if not {"device_type", "device_subtype", "device_id"} <= data.keys():
+            return None
+        model, mac = _identity(data)
+        if (model, mac) != (before.model, before.mac):
+            raise NotCelloError("Cello model or MAC changed in the command response")
+        firmware = data.get("sw_version")
+        if (
+            not isinstance(firmware, str) or not firmware
+            or self._help_key != (model, mac, firmware) or monotonic() >= self._help_until
+        ):
+            return None
+        status = parse_status(data, self._commands)
+        if (
+            not before.relays.keys() <= status.relays.keys()
+            or not before.dimmers.keys() <= status.dimmers.keys()
+            or not before.shutters.keys() <= status.shutters.keys()
+            or (before.thermostat is not None and status.thermostat is None)
+        ):
+            return None
+        return status
+
+    async def _write_light(
+        self, name: str, value: str, before: CelloStatus, check_identity: IdentityCheck | None,
+        matches: Callable[[CelloStatus], bool],
     ) -> CelloStatus:
-        status = await self._verified(check_identity)
+        body = await self._request(f"rest?{name}={value}", action=True, read_action_body=True)
+        status = self._light_response(body, before)
+        if status is None or not matches(status):
+            status = await self.async_read()
+            if (status.model, status.mac) != (before.model, before.mac):
+                raise NotCelloError("Cello model or MAC changed during the command")
+        return await self._verified(check_identity, status)
+
+    async def async_set_relay(
+        self, channel: int, on: bool, *, check_identity: IdentityCheck | None = None,
+        status: CelloStatus | None = None,
+    ) -> CelloStatus:
+        status = await self._verified(check_identity, status)
         if type(channel) is not int or type(on) is not bool or channel not in status.relays:
             raise UnsupportedControlError("The requested relay is unavailable")
-        return await self._write_and_read(f"relais_{channel}", "on" if on else "off", check_identity)
+        return await self._write_light(
+            f"relais_{channel}", "on" if on else "off", status, check_identity,
+            lambda reply: reply.relays.get(channel) is on,
+        )
 
     async def async_set_dimmer(
-        self, channel: int, percent: int, *, check_identity: IdentityCheck | None = None
+        self, channel: int, percent: int, *, check_identity: IdentityCheck | None = None,
+        status: CelloStatus | None = None,
     ) -> CelloStatus:
-        status = await self._verified(check_identity)
+        status = await self._verified(check_identity, status)
         if (
             type(channel) is not int or channel not in status.dimmers
             or type(percent) is not int or not 0 <= percent <= 100
         ):
             raise UnsupportedControlError("Invalid dimmer channel or brightness")
-        return await self._write_and_read(f"dimmer_{channel}", str(percent), check_identity)
+        return await self._write_light(
+            f"dimmer_{channel}", str(percent), status, check_identity,
+            lambda reply: reply.dimmers.get(channel) == percent,
+        )
 
     async def async_send_shutter(
         self, channel: int, direction: str, *, status: CelloStatus,
@@ -427,9 +488,10 @@ class CelloClient:
         await self._write(f"shutter_{channel}", direction)
 
     async def async_shutter(
-        self, channel: int, direction: str, *, check_identity: IdentityCheck | None = None
+        self, channel: int, direction: str, *, check_identity: IdentityCheck | None = None,
+        status: CelloStatus | None = None,
     ) -> CelloStatus:
-        status = await self._verified(check_identity)
+        status = await self._verified(check_identity, status)
         await self.async_send_shutter(channel, direction, status=status, check_identity=check_identity)
         return await self._verified(check_identity)
 

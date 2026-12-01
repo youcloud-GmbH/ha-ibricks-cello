@@ -46,6 +46,12 @@ For a manual installation, copy `custom_components/ibricks_cello` from this repo
 
 Home Assistant learns the current IP from DHCP or from online client trackers in an existing UniFi integration. The Cello’s REST identity must match the observed MAC address. This lets entities follow a module when its DHCP address changes. If a module is missed, add **iBricks Cello** a second time and choose its MAC from the observed devices. If it is absent from that list, check DHCP visibility or the UniFi client tracker and verify that Home Assistant can reach the module.
 
+## Switching lights
+
+Home Assistant can send relay, dimmer and basic blind commands immediately when it has confirmed the Cello within the last three seconds and its IP address still maps to the same MAC address. Otherwise it verifies the device before sending. An address conflict blocks the command.
+
+For relays and dimmers, a complete device response that confirms the requested state also updates Home Assistant. If the reply is empty, partial or shows the previous value, Home Assistant reads the status separately. The next tap on the same Cello can proceed as soon as the previous command is confirmed.
+
 ## Blind position and tilt
 
 The Cello reports height in `act_pos` and slat tilt in `act_lam`. Home Assistant polls about every two seconds at rest and every second during reported travel. On 2S and 1R1S1H firmware 1.1.2920, the integration converts the device’s percentage closed to percentage open.

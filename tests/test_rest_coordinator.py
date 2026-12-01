@@ -1,5 +1,6 @@
-"""Exercise REST shutter regulation against real HA coordinator primitives."""
+"""Exercise Cello command dispatch and shutter regulation with the HA coordinator."""
 
+from asyncio import CancelledError
 from dataclasses import replace
 import json
 from tempfile import TemporaryDirectory
@@ -40,7 +41,7 @@ class Motor:
         if self.lose_first_ack and len(self.commands) == 1:
             raise CelloError("Response lost after starting motor")
 
-    async def async_shutter(self, channel, direction, *, check_identity):
+    async def async_shutter(self, channel, direction, *, check_identity, status=None):
         await self.async_send_shutter(channel, direction, status=self.status, check_identity=check_identity)
         return self.status
 
@@ -54,7 +55,9 @@ class CoordinatorTest(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         temp = self.enterContext(TemporaryDirectory())
         self.hass = HomeAssistant(temp)
-        self.enterContext(patch("custom_components.ibricks_cello.coordinator.address_matches", return_value=True))
+        self.address = self.enterContext(
+            patch("custom_components.ibricks_cello.coordinator.address_matches", return_value=True)
+        )
         mac = "14:33:5c:00:00:08"
         self.motor = Motor(mac)
         self.entry = SimpleNamespace(
@@ -65,6 +68,117 @@ class CoordinatorTest(IsolatedAsyncioTestCase):
         self.coordinator = self.entry.runtime_data = CelloCoordinator(self.hass, self.entry, self.motor)
         self.coordinator.data = self.motor.status
         self.addAsyncCleanup(self.coordinator.async_shutdown)
+
+    async def use_rest_device(self):
+        """Start with a successful poll and record subsequent requests to this Cello."""
+        document = {
+            "device_type": "CELLO", "device_subtype": "2S", "device_id": "iBC2G114335C000008",
+            "relais_0": {"state": "off"}, "dimmer_1": {"text": "Nachtlicht", "value": "12"},
+            "shutter_0": {"state": "stop", "active": "1", "act_pos": "20",
+                          "time_up": "30", "time_dn": "30"},
+        }
+        help_text = (b"/rest?relais_0=on /rest?relais_0=off /rest?dimmer_1=0 /rest?dimmer_1=100 "
+                     b"/rest?shutter_0=up /rest?shutter_0=down /rest?shutter_0=stop")
+        paths = []
+
+        async def request(path, *, action=False, read_action_body=False):
+            paths.append(path)
+            if path == "rest":
+                return json.dumps(document).encode()
+            if path == "help":
+                return help_text
+            self.assertTrue(action)
+            return b""
+
+        client = CelloClient(None, self.motor.host, expected_mac=self.motor.status.mac)
+        client._request = AsyncMock(side_effect=request)
+        self.coordinator.client = client
+        await self.coordinator.async_refresh()
+        self.assertEqual(paths, ["rest", "help"])
+        paths.clear()
+        return document, paths
+
+    async def test_recent_confirmed_poll_skips_preread_and_publishes_actual_state(self):
+        _, paths = await self.use_rest_device()
+        co = self.coordinator
+        for wire, method, arguments in [
+            ("relais_0=on", co.async_set_relay, (0, True)),
+            ("dimmer_1=80", co.async_set_dimmer, (1, 80)),
+            ("shutter_0=up", co.async_set_position, (0, 100)),
+            ("shutter_0=down", co.async_set_position, (0, 0)),
+            ("shutter_0=stop", co.async_shutter, (0, "stop")),
+        ]:
+            with self.subTest(wire=wire):
+                paths.clear()
+                await method(*arguments)
+                self.assertEqual(paths, ["rest?" + wire, "rest"])
+        self.assertIs(co.data.relays[0], False)
+        self.assertEqual(co.data.dimmers[1], 12)
+        self.assertEqual(co.data.shutters[0].state, "stop")
+
+    async def test_unknown_address_and_stale_observation_reverify_before_write(self):
+        _, paths = await self.use_rest_device()
+        co = self.coordinator
+        self.address.return_value = None
+        await co.async_set_relay(0, True)
+        self.assertEqual(paths, ["rest", "rest?relais_0=on", "rest"])
+        paths.clear()
+        self.address.return_value = True
+        co._last_observation -= 60
+        await co.async_set_relay(0, False)
+        self.assertEqual(paths, ["rest", "rest?relais_0=off", "rest"])
+        paths.clear()
+        await co.async_set_relay(0, True)
+        self.assertEqual(paths, ["rest?relais_0=on", "rest"])
+
+    async def test_cached_identity_does_not_follow_an_ip_change(self):
+        document, paths = await self.use_rest_device()
+        self.coordinator.client.host = "192.0.2.55"
+        document["device_id"] = "iBC2G114335C000000"
+        with self.assertRaises(HomeAssistantError):
+            await self.coordinator.async_set_relay(0, True)
+        self.assertEqual(paths, ["rest"])
+
+    async def test_conflicting_owner_blocks_writes_and_recovery_reads_identity(self):
+        document, paths = await self.use_rest_device()
+        self.address.return_value = False
+        with self.assertRaises(HomeAssistantError):
+            await self.coordinator.async_set_relay(0, True)
+        self.assertEqual(paths, [])
+        self.address.return_value = True
+        document["device_id"] = "iBC2G114335C000000"
+        with self.assertRaises(HomeAssistantError):
+            await self.coordinator.async_set_relay(0, True)
+        self.assertEqual(paths, ["rest"])
+
+    async def test_unconfirmed_action_is_not_replayed_and_next_command_reverifies(self):
+        _, paths = await self.use_rest_device()
+        co = self.coordinator
+        with patch.object(co.client, "_request", new=AsyncMock(side_effect=CelloError("lost response"))) as lost:
+            with self.assertRaises(HomeAssistantError):
+                await co.async_set_relay(0, True)
+            self.assertEqual([c.args[0] for c in lost.await_args_list], ["rest?relais_0=on"])
+        await co.async_set_relay(0, False)
+        self.assertEqual(paths, ["rest", "rest?relais_0=off", "rest"])
+
+    async def test_cancelled_readback_invalidates_the_previous_observation(self):
+        _, paths = await self.use_rest_device()
+        co = self.coordinator
+        interrupted = AsyncMock(side_effect=[b"", CancelledError()])
+        with patch.object(co.client, "_request", interrupted):
+            with self.assertRaises(CancelledError):
+                await co.async_set_relay(0, True)
+        self.assertEqual([c.args[0] for c in interrupted.await_args_list], ["rest?relais_0=on", "rest"])
+        await co.async_set_relay(0, False)
+        self.assertEqual(paths, ["rest", "rest?relais_0=off", "rest"])
+
+    async def test_intermediate_target_reads_actual_position_even_after_recent_poll(self):
+        document, paths = await self.use_rest_device()
+        # The wall switch already moved the blind to the requested position.
+        document["shutter_0"]["act_pos"] = "50"
+        await self.coordinator.async_set_position(0, 50)
+        self.assertEqual(paths, ["rest"])
+        self.assertEqual(self.coordinator.data.shutters[0].position, 50)
 
     async def test_target_uses_real_feedback(self):
         await self.coordinator.async_set_position(0, 80)
