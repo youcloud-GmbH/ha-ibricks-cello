@@ -9,7 +9,7 @@ Diese Integration unterstützt ausschliesslich die Wandschalter **iBricks Cello 
 | Relais oder Dimmer | Eine Leuchte pro Ausgang mit Ein/Aus-Zustand, bei Dimmern zusätzlich mit Helligkeitsregler. Das eingebaute Nachtlicht ist standardmässig deaktiviert. |
 | Store oder Rollo | Eine Store pro aktivem Kanal. 0 % bedeutet geschlossen, 100 % offen. Die verfügbaren Bedienelemente richten sich nach den Befehlen und der Kalibrierung des Kanals. |
 | Raumthermostat | Isttemperatur, Solltemperatur und die vom aktiven Regler gemeldeten Heiz- oder Kühlmodi. Unterstützt das Gerät die Sollwertvorgabe, lassen sich 16 bis 28 °C in Schritten von 0,5 °C einstellen. |
-| Raumsensoren | Einzelne Sensoren für die gemeldete Raumtemperatur (°C), relative Luftfeuchte (%) und Umgebungshelligkeit (Cello-Skala). Auch ein Cello, der ausschliesslich diese Messwerte liefert, lässt sich hinzufügen. |
+| Raumsensoren | Einzelne Sensoren für die gemeldete Raumtemperatur (°C), relative Luftfeuchte (%) und Umgebungshelligkeit (Cello-Skala). Neu erkannte Sensoren sind standardmässig deaktiviert. Auf der Geräteseite kannst du jeden gewünschten Messwert aktivieren. Auch ein Cello, der ausschliesslich diese Messwerte liefert, lässt sich hinzufügen. |
 | Zentralbefehle | «Alles aus», «Alle Storen auf» und «Alle Storen ab» sind standardmässig deaktivierte Schalter. Beim Einschalten senden sie den jeweiligen Befehl einmal und springen wieder auf «Aus». |
 
 ## Jeden Cello V2 mit dem WLAN verbinden
@@ -58,7 +58,7 @@ Für die manuelle Installation kopierst du `custom_components/ibricks_cello` aus
 ## Cellos einrichten
 
 1. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen**, wähle **iBricks Cello** und bestätige die automatische Erkennung. Diesen Schritt brauchst du pro Installation nur einmal.
-2. Auf der Geräteseite eines erkannten Cellos findest du seine Entitäten. Dort kannst du bei Bedarf das Nachtlicht oder einzelne Zentralbefehle aktivieren. Möchtest du die Zentralbefehle im ganzen Haus nur einmal anzeigen, aktiviere sie bei einem einzigen Cello.
+2. Auf der Geräteseite eines erkannten Cellos findest du seine Entitäten. Dort kannst du einzelne Raumsensoren, das Nachtlicht und die Zentralbefehle aktivieren. Vorhandene Sensoreinstellungen bleiben bei Updates erhalten. Möchtest du die Zentralbefehle im ganzen Haus nur einmal anzeigen, aktiviere sie bei einem einzigen Cello.
 
 Home Assistant erfährt die aktuelle IP-Adresse über DHCP oder über aktive Client-Tracker einer vorhandenen UniFi-Integration. Die Gerätekennung aus der REST-Antwort muss zur beobachteten MAC-Adresse passen. Dadurch bleiben die Entitäten auch nach einem IP-Wechsel demselben Cello zugeordnet. Fehlt ein Modul, wähle **Integration hinzufügen → iBricks Cello** erneut und suche seine MAC-Adresse in der Liste beobachteter Geräte. Fehlt es auch dort, prüfe, ob Home Assistant DHCP-Meldungen oder den UniFi-Client sieht und das Modul im Netzwerk erreicht.
 

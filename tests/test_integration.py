@@ -366,12 +366,18 @@ class IntegrationTest(IsolatedAsyncioTestCase):
     async def test_thermostat_reports_setpoint_and_accepts_supported_commands(self):
         await self.enable_discovery()
         ip = "192.0.2.31"
-        module = Module(THERMOSTAT, "2R1H", {0: True, 1: False}, temperature=20.0)
+        module = Module(
+            THERMOSTAT, "2R1H", {0: True, 1: False}, temperature=20.0,
+            meteo={0: {"type": "temp", "name": "temperature1", "value": "21.5"}},
+        )
         self.hosts[ip] = module
         await self.discover(THERMOSTAT, ip)
         (entity_id,) = self.entities(THERMOSTAT, "climate")
         self.assertEqual(len(self.entities(THERMOSTAT)), 2)
         registry = er.async_get(self.hass)
+        (room_sensor,) = self.entities(THERMOSTAT, "sensor")
+        self.assertEqual(registry.async_get(room_sensor).disabled_by, er.RegistryEntryDisabler.INTEGRATION)
+        self.assertIsNone(self.hass.states.get(room_sensor))
         thermostat = registry.async_get(entity_id)
         self.assertEqual(thermostat.unique_id, THERMOSTAT.replace(":", "") + "_thermostat")
         self.assertTrue(all(registry.async_get(e).device_id == thermostat.device_id for e in self.entities(THERMOSTAT)))
@@ -450,6 +456,23 @@ class IntegrationTest(IsolatedAsyncioTestCase):
         await self.hass.async_block_till_done()
         humidity = self.entity_id(NEW, "sensor", "meteo_humidity")
         self.assertEqual(set(self.entities(NEW, "sensor")), {temperature, brightness, humidity})
+        registry = er.async_get(self.hass)
+        for entity_id in (temperature, humidity, brightness):
+            self.assertEqual(registry.async_get(entity_id).disabled_by, er.RegistryEntryDisabler.INTEGRATION)
+            self.assertIsNone(self.hass.states.get(entity_id))
+
+        entry_id = self.entry(NEW).entry_id
+        registry.async_update_entity(temperature, disabled_by=None)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry_id))
+        self.assertEqual(self.hass.states.get(temperature).state, "23.5")
+        self.assertIsNone(self.hass.states.get(humidity))
+        self.assertIsNone(self.hass.states.get(brightness))
+
+        for entity_id in (humidity, brightness):
+            registry.async_update_entity(entity_id, disabled_by=None)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry_id))
+        coordinator = self.entry(NEW).runtime_data
+        self.assertIsNone(registry.async_get(temperature).disabled_by)
         self.assertEqual(self.hass.states.get(temperature).state, "23.5")
         self.assertEqual(self.hass.states.get(temperature).attributes["unit_of_measurement"], "°C")
         self.assertEqual(self.hass.states.get(humidity).state, "35.75")

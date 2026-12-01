@@ -48,6 +48,8 @@ async def async_setup_entry(
 
 
 class CelloSensor(CelloEntity, SensorEntity):
+    _attr_entity_registry_enabled_default = False
+
     def __init__(self, entry: ConfigEntry, description: SensorEntityDescription) -> None:
         super().__init__(entry, None, f"meteo_{description.key}")
         self.entity_description = description

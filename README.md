@@ -9,7 +9,7 @@ This integration supports **iBricks Cello V2** wall controllers with a display a
 | Relay or dimmer | One light per output, with on/off state and brightness on dimmers. The built-in night light is disabled by default. |
 | Blind or shade | One cover per active channel. Position ranges from 0% (fully closed) to 100% (fully open). Available commands and calibration determine which controls appear. |
 | Room thermostat | Measured temperature, setpoint and the heating or cooling modes reported by the active controller. If supported, the setpoint can be changed from 16 to 28 °C in 0.5 °C steps. |
-| Room sensors | Separate sensors for reported room temperature (°C), relative humidity (%) and ambient brightness (Cello scale). A Cello that reports only these measurements can also be added. |
+| Room sensors | Separate sensors for reported room temperature (°C), relative humidity (%) and ambient brightness (Cello scale). Newly discovered sensors are disabled by default. Enable each measurement you want on the device page. A Cello that reports only these measurements can also be added. |
 | Central commands | “All off”, “All blinds up” and “All blinds down” appear as switches, disabled by default. Turning one on sends the command once and the switch returns to off. |
 
 ## Connect each Cello V2 to Wi-Fi
@@ -58,7 +58,7 @@ For a manual installation, copy `custom_components/ibricks_cello` from this repo
 ## Discover your Cellos
 
 1. Go to **Settings → Devices & services → Add integration**, choose **iBricks Cello** and confirm discovery. Do this once for the installation.
-2. Open a discovered Cello to see its entities. To expose a night light or a central command, enable that entity on the device page. Enable central commands on just one Cello if you want one set of controls for the house.
+2. Open a discovered Cello to see its entities. You can enable individual room sensors, the night light and central commands on the device page. Updates preserve existing sensor settings. Enable central commands on just one Cello if you want one set of controls for the house.
 
 Home Assistant learns the current IP from DHCP or from online client trackers in an existing UniFi integration. The Cello’s REST identity must match the observed MAC address. This lets entities follow a module when its DHCP address changes. If a module is missed, add **iBricks Cello** a second time and choose its MAC from the observed devices. If it is absent from that list, check DHCP visibility or the UniFi client tracker and verify that Home Assistant can reach the module.
 
