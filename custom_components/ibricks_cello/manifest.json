@@ -1,0 +1,39 @@
+{
+  "domain": "ibricks_cello",
+  "name": "iBricks Cello",
+  "after_dependencies": [
+    "switch_as_x"
+  ],
+  "codeowners": [
+    "@realmuster"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "dhcp"
+  ],
+  "dhcp": [
+    {
+      "registered_devices": true
+    },
+    {
+      "macaddress": "14335C*"
+    },
+    {
+      "hostname": "ibricks*"
+    },
+    {
+      "hostname": "cello*"
+    },
+    {
+      "hostname": "esp_*"
+    },
+    {
+      "hostname": "esp-*"
+    }
+  ],
+  "documentation": "https://github.com/youcloud-GmbH/ha-ibricks-cello",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/youcloud-GmbH/ha-ibricks-cello/issues",
+  "version": "2.0.3"
+}

@@ -1,0 +1,12 @@
+homeassistant==2026.11.3
+aiodhcpwatcher==1.2.7
+aiodiscover==3.3.2
+aiooui==0.1.11
+base36==0.1.1
+fnv-hash-fast==2.0.3
+ha-ffmpeg==3.2.2
+HAP-python==5.0.0
+homekit-audio-proxy==1.2.1
+PyQRCode==1.2.1
+PyTurboJPEG==1.8.3
+av==19.0.0

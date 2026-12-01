@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="512" height="512">
+  <title>Four-button wall controller</title>
+  <rect width="256" height="256" rx="42" fill="#245762"/>
+  <rect x="30" y="29" width="196" height="91" rx="15" fill="#c5f0dc"/>
+  <g fill="#245762">
+    <circle cx="62" cy="74" r="11"/>
+    <rect x="88" y="60" width="96" height="9" rx="4.5"/>
+    <rect x="88" y="79" width="66" height="9" rx="4.5"/>
+  </g>
+  <g fill="#f4fbf8">
+    <rect x="30" y="139" width="91" height="38" rx="9"/>
+    <rect x="135" y="139" width="91" height="38" rx="9"/>
+    <rect x="30" y="190" width="91" height="38" rx="9"/>
+    <rect x="135" y="190" width="91" height="38" rx="9"/>
+  </g>
+</svg>

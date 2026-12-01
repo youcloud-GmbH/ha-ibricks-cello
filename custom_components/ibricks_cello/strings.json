@@ -1,0 +1,59 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Discover iBricks Cello devices",
+        "description": "Home Assistant discovers Cello modules on the local network and adds their lights, blinds and thermostats using the REST interface. You can enable central commands for individual devices."
+      },
+      "manual": {
+        "title": "Select a Cello module",
+        "description": "Choose a device on your network. Home Assistant checks which controls its Cello REST interface provides.",
+        "data": {
+          "mac": "Network device"
+        }
+      }
+    },
+    "abort": {
+      "address_unconfirmed": "The module's current network address could not be confirmed.",
+      "already_configured": "This module is already configured.",
+      "cannot_connect": "The module did not respond. Automatic discovery will retry eligible devices.",
+      "discovery_disabled": "Enable iBricks Cello discovery in Devices & services first.",
+      "no_candidates": "No further network devices are available for selection.",
+      "not_cello": "The device does not report a supported iBricks Cello REST interface.",
+      "retry_later": "A recent attempt was unsuccessful. Discovery will retry later.",
+      "uses_yaml": "The existing Home Assistant YAML package already controls this module.",
+      "no_controls": "The device does not report any supported controls."
+    }
+  },
+  "entity": {
+    "light": {
+      "relay": {
+        "name": "Light {number}"
+      },
+      "dimmer": {
+        "name": "Dimmer {number}"
+      }
+    },
+    "switch": {
+      "central_alloff": {
+        "name": "All off"
+      },
+      "central_allup": {
+        "name": "All blinds up"
+      },
+      "central_alldown": {
+        "name": "All blinds down"
+      }
+    },
+    "cover": {
+      "blind": {
+        "name": "Blind {number}"
+      }
+    },
+    "climate": {
+      "thermostat": {
+        "name": "Thermostat"
+      }
+    }
+  }
+}

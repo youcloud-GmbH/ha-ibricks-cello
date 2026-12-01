@@ -1,0 +1,126 @@
+# Synthetic example of the legacy pre-REST YAML configuration.
+rest_command:
+  ibricks_cello_relais:
+    url: >-
+      {% set ip = states(ip_sensor) %}
+      {{ 'http://' ~ ip ~ '/?Relais_' ~ relais ~ '=' ~ befehl
+         if has_value(ip_sensor) else '/' }}
+    method: get
+    timeout: 5
+
+# Pro Relais trägt entweder die Taste I die Klasse _G oder die Taste O die Klasse _R.
+# Fehlt die Zuordnung, hat "/" keinen Zielhost. Scrape versucht die Auflösung später erneut.
+scrape:
+  - resource_template: >-
+      {{ 'http://' ~ states('sensor.cello_2r1h_ip') ~ '/'
+         if has_value('sensor.cello_2r1h_ip') else '/' }}
+    scan_interval: 5
+    timeout: 4
+    sensor:
+      - name: "Cello A Relais 1 Status"
+        unique_id: ibricks_cello_a_relais_0_status
+        select: >-
+          button.CommandButton_G[onclick*="?Relais_0=ON"],
+          button.CommandButton_R[onclick*="?Relais_0=OFF"]
+      - name: "Cello A Relais 2 Status"
+        unique_id: ibricks_cello_a_relais_1_status
+        select: >-
+          button.CommandButton_G[onclick*="?Relais_1=ON"],
+          button.CommandButton_R[onclick*="?Relais_1=OFF"]
+
+  - resource_template: >-
+      {{ 'http://' ~ states('sensor.cello_gang_ip') ~ '/'
+         if has_value('sensor.cello_gang_ip') else '/' }}
+    scan_interval: 5
+    timeout: 4
+    sensor:
+      - name: "Cello Gang Relaisstatus"
+        unique_id: ibricks_cello_14335c000002_relais_0_status
+        select: >-
+          button.CommandButton_G[onclick*="?Relais_0=ON"],
+          button.CommandButton_R[onclick*="?Relais_0=OFF"]
+
+template:
+  - variables:
+      cello_mac: "14:33:5c:00:00:01"
+    sensor:
+      - name: "Cello 2R1H IP"
+        unique_id: ibricks_cello_14335c000001_ip
+        state: &cello_ip_aus_unifi >-
+          {% set unifi = integration_entities('unifi') %}
+          {% set online = states.device_tracker
+             | selectattr('entity_id', 'in', unifi)
+             | selectattr('state', 'eq', 'home')
+             | selectattr('attributes.mac', 'defined')
+             | selectattr('attributes.ip', 'defined') | list %}
+          {% set ips = online | selectattr('attributes.mac', 'match', '^' ~ cello_mac ~ '$', true)
+             | map(attribute='attributes.ip') | select('string') | unique | list %}
+          {% set ip = ips[0] if ips | count == 1 else '' %}
+          {% set macs = online | selectattr('attributes.ip', 'eq', ip)
+             | map(attribute='attributes.mac') | map('lower') | unique | list %}
+          {% set octet = '(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])' %}
+          {{ ip if macs == [cello_mac] and ip is match('^' ~ octet ~ '(?:[.]' ~ octet ~ '){3}$')
+             and ip not in ['0.0.0.0', '255.255.255.255'] else none }}
+
+  - variables:
+      cello_mac: "14:33:5c:00:00:02"
+    sensor:
+      - name: "Cello Gang IP"
+        unique_id: ibricks_cello_14335c000002_ip
+        state: *cello_ip_aus_unifi
+
+  - light:
+      - name: "Ganglicht"
+        unique_id: ibricks_cello_14335c000002_relais_0
+        availability: >-
+          {{ has_value('sensor.cello_gang_ip') and states('sensor.cello_gang_relaisstatus') in ['I', 'O'] }}
+        state: "{{ is_state('sensor.cello_gang_relaisstatus', 'I') }}"
+        turn_on:
+          action: rest_command.ibricks_cello_relais
+          data:
+            ip_sensor: sensor.cello_gang_ip
+            relais: 0
+            befehl: "ON"
+        turn_off:
+          action: rest_command.ibricks_cello_relais
+          data:
+            ip_sensor: sensor.cello_gang_ip
+            relais: 0
+            befehl: "OFF"
+
+  - switch:
+      - name: "Cello A Relais 1"
+        unique_id: ibricks_cello_a_relais_0
+        availability: >-
+          {{ has_value('sensor.cello_2r1h_ip') and states('sensor.cello_a_relais_1_status') in ['I', 'O'] }}
+        state: "{{ is_state('sensor.cello_a_relais_1_status', 'I') }}"
+        turn_on:
+          action: rest_command.ibricks_cello_relais
+          data:
+            ip_sensor: sensor.cello_2r1h_ip
+            relais: 0
+            befehl: "ON"
+        turn_off:
+          action: rest_command.ibricks_cello_relais
+          data:
+            ip_sensor: sensor.cello_2r1h_ip
+            relais: 0
+            befehl: "OFF"
+
+      - name: "Cello A Relais 2"
+        unique_id: ibricks_cello_a_relais_1
+        availability: >-
+          {{ has_value('sensor.cello_2r1h_ip') and states('sensor.cello_a_relais_2_status') in ['I', 'O'] }}
+        state: "{{ is_state('sensor.cello_a_relais_2_status', 'I') }}"
+        turn_on:
+          action: rest_command.ibricks_cello_relais
+          data:
+            ip_sensor: sensor.cello_2r1h_ip
+            relais: 1
+            befehl: "ON"
+        turn_off:
+          action: rest_command.ibricks_cello_relais
+          data:
+            ip_sensor: sensor.cello_2r1h_ip
+            relais: 1
+            befehl: "OFF"

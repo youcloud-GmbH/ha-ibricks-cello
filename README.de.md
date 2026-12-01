@@ -1,0 +1,60 @@
+# iBricks Cello für Home Assistant
+
+[English](README.md)
+
+Mit dieser unabhängigen Community-Integration bedienst du Leuchten, Storen und Raumthermostate deiner iBricks-Cello-Wandschalter direkt über das lokale Netzwerk. Auch wenn du am Wandschalter schaltest, übernimmt Home Assistant den gemeldeten Zustand. Über die HomeKit Bridge kannst du dieselben Geräte in Apple Home nutzen.
+
+| Funktion am Cello | Darstellung in Home Assistant |
+| --- | --- |
+| Relais oder Dimmer | Eine Leuchte pro Ausgang mit Ein/Aus-Zustand, bei Dimmern zusätzlich mit Helligkeitsregler. Das eingebaute Nachtlicht ist standardmässig deaktiviert. |
+| Store oder Rollo | Eine Store pro aktivem Kanal. 0 % bedeutet geschlossen, 100 % offen. Die verfügbaren Bedienelemente richten sich nach den Befehlen und der Kalibrierung des Kanals. |
+| Raumthermostat | Isttemperatur, Solltemperatur und die vom aktiven Regler gemeldeten Heiz- oder Kühlmodi. Unterstützt das Gerät die Sollwertvorgabe, lassen sich 16 bis 28 °C in Schritten von 0,5 °C einstellen. |
+| Zentralbefehle | «Alles aus», «Alle Storen auf» und «Alle Storen ab» sind standardmässig deaktivierte Schalter. Beim Einschalten senden sie den jeweiligen Befehl einmal und springen wieder auf «Aus». |
+
+## Kompatibilität
+
+Benötigt Home Assistant Core 2026.8.0 oder neuer. Getestet mit Core 2026.8.0 und 2026.11.3. Bei einem Cello 2S erscheinen beide aktiven Storenkanäle einzeln. Ein 2R1H mit aktivem Heizungsregler liefert seine Relais als Leuchten und den Raumthermostat. Welche Funktionen ein Modul bietet, liest die Integration direkt über dessen lokale REST-Schnittstelle aus. Ein iBricks-Cloud-Konto ist dafür nicht nötig. Home Assistant muss das Modul unter seiner privaten IPv4-Adresse per HTTP erreichen können. Zum Prüfen kannst du `http://<cello-ip>/rest` für den Zustand und `http://<cello-ip>/help` für die unterstützten Befehle öffnen.
+
+<!-- ha-marketplace:exclude-start -->
+
+## Installation
+
+[iBricks Cello im eigenen Home Assistant Marketplace öffnen](https://my.home-assistant.io/redirect/marketplace_repository/?owner=youcloud-GmbH&repository=ha-ibricks-cello&category=integration)
+
+Öffne in Home Assistant ab 2026.11 **Einstellungen → Marketplace (Marktplatz)**. Falls die Suche nach **iBricks Cello** keinen Treffer liefert, füge unter **Über Link hinzufügen** das Repository `youcloud-GmbH/ha-ibricks-cello` hinzu. Verbinde GitHub, falls du dazu aufgefordert wirst. Öffne die Integration und wähle **Installieren**. Starte Home Assistant neu, falls es dich dazu auffordert. [Marketplace-Anleitung](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
+
+Unter Home Assistant 2026.8 bis 2026.10 kannst du das Projekt in HACS als benutzerdefiniertes Repository vom Typ **Integration** hinzufügen. [In HACS öffnen](https://my.home-assistant.io/redirect/hacs_repository/?owner=youcloud-GmbH&repository=ha-ibricks-cello&category=integration)
+
+Für die manuelle Installation kopierst du `custom_components/ibricks_cello` aus diesem Repository in den Ordner `custom_components` deines Home-Assistant-Konfigurationsverzeichnisses. Starte Home Assistant anschliessend neu.
+
+<!-- ha-marketplace:exclude-end -->
+
+## Cellos einrichten
+
+1. Verbinde die Cello-Module mit dem WLAN.
+2. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen**, wähle **iBricks Cello** und bestätige die automatische Erkennung. Diesen Schritt brauchst du pro Installation nur einmal.
+3. Auf der Geräteseite eines erkannten Cellos findest du seine Entitäten. Dort kannst du bei Bedarf das Nachtlicht oder einzelne Zentralbefehle aktivieren. Möchtest du die Zentralbefehle im ganzen Haus nur einmal anzeigen, aktiviere sie bei einem einzigen Cello.
+
+Home Assistant erfährt die aktuelle IP-Adresse über DHCP oder über aktive Client-Tracker einer vorhandenen UniFi-Integration. Die Gerätekennung aus der REST-Antwort muss zur beobachteten MAC-Adresse passen. Dadurch bleiben die Entitäten auch nach einem IP-Wechsel demselben Cello zugeordnet. Fehlt ein Modul, wähle **Integration hinzufügen → iBricks Cello** erneut und suche seine MAC-Adresse in der Liste beobachteter Geräte. Fehlt es auch dort, prüfe, ob Home Assistant DHCP-Meldungen oder den UniFi-Client sieht und das Modul im Netzwerk erreicht.
+
+## Storenhöhe und Lamellenneigung
+
+Der Cello meldet die Höhe in `act_pos` und die Lamellenstellung in `act_lam`. Home Assistant fragt den Zustand im Ruhezustand etwa alle zwei Sekunden ab, während einer gemeldeten Fahrt etwa jede Sekunde. Bei 2S und 1R1S1H mit Firmware 1.1.2920 rechnet die Integration den gemeldeten Schliessgrad in Prozent offen um.
+
+Für Zwischenhöhen nutzt die Integration die gemeldete Position, die kalibrierten Fahrzeiten und die Befehle Auf, Ab und Stopp. Ein Neigungsregler setzt eine gültige Neigungsrückmeldung, Öffnungs- und Schliesszeiten der Lamellen von jeweils höchstens zehn Sekunden und dieselben drei Befehle voraus. Die Integration bewegt die Lamellen für die berechnete Dauer und liest die erreichte Stellung zurück. Bei kurzen Bewegungen beeinflusst die WLAN-Laufzeit die Genauigkeit. Fehlt ein Regler, prüfe die Kalibrierung dieses Kanals am Cello.
+
+## Apple Home
+
+Gib die gewünschten Leuchten, Storen und Thermostate über die **HomeKit Bridge** von Home Assistant frei. Aktivierte Zentralbefehle lassen sich als Schalter hinzufügen. Wenn eine vorhandene Bridge einzelne Entitäten filtert, ergänze die gewünschten Cello-Entitäten im Filter. [Anleitung zur HomeKit Bridge](https://www.home-assistant.io/integrations/homekit/)
+
+## Umstieg von 1.x
+
+Ab Version 2.x werden Relais als native Leuchten eingerichtet. Die bisherigen Auf/Stopp- und Ab/Stopp-Taster werden durch Storen-Entitäten ersetzt. Passe Automationen an, die alte Schalter oder Taster ansprechen. Einfache «Schalter als Leuchte»-Helfer ohne Invertierung können mit ihrer bisherigen Leuchten-ID übernommen werden. Hast du das frühere MAC-basierte YAML-Relaispaket eingerichtet, entferne darin die Konfiguration für jene Cellos, die diese Integration übernehmen soll.
+
+## Fehler melden
+
+Nenne Cello-Modell, Firmware, Home-Assistant-Version und den betroffenen Kanal oder Befehl. Falls ein Statusbeispiel nötig ist, reicht der betroffene Kanal mit anonymisierten Kennungen. Eine vollständige `/rest`-Antwort kann WLAN-Name, Gerätekennung und Hauscode enthalten. [Problem melden](https://github.com/youcloud-GmbH/ha-ibricks-cello/issues)
+
+## Lizenz
+
+Copyright © 2026 youcloud GmbH. Das Projekt steht unter GPL-3.0-only. [Lizenztext](LICENSE)

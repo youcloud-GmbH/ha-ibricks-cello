@@ -1,0 +1,59 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "iBricks Cello automatisch erkennen",
+        "description": "Home Assistant erkennt Cello-Module im lokalen Netzwerk und übernimmt ihre Leuchten, Storen und Thermostate über die REST-Schnittstelle. Die Zentralbefehle kannst du pro Gerät aktivieren."
+      },
+      "manual": {
+        "title": "Cello-Modul auswählen",
+        "description": "Wähle ein Gerät aus deinem Netzwerk. Home Assistant prüft, welche Funktionen seine Cello-REST-Schnittstelle anbietet.",
+        "data": {
+          "mac": "Netzwerkgerät"
+        }
+      }
+    },
+    "abort": {
+      "address_unconfirmed": "Die aktuelle Netzwerkadresse des Moduls konnte nicht bestätigt werden.",
+      "already_configured": "Dieses Modul ist bereits eingerichtet.",
+      "cannot_connect": "Das Modul hat nicht geantwortet. Die Erkennung prüft passende Geräte später erneut.",
+      "discovery_disabled": "Aktiviere zuerst die iBricks-Cello-Erkennung unter Geräte & Dienste.",
+      "no_candidates": "Es stehen keine weiteren Netzwerkgeräte zur Auswahl.",
+      "not_cello": "Das Gerät meldet keine unterstützte iBricks-Cello-REST-Schnittstelle.",
+      "retry_later": "Der letzte Versuch war erfolglos. Die Erkennung versucht es später erneut.",
+      "uses_yaml": "Das bestehende Home-Assistant-YAML-Paket steuert dieses Modul bereits.",
+      "no_controls": "Das Modul bietet über REST keine unterstützten Bedienelemente an."
+    }
+  },
+  "entity": {
+    "light": {
+      "relay": {
+        "name": "Licht {number}"
+      },
+      "dimmer": {
+        "name": "Dimmer {number}"
+      }
+    },
+    "switch": {
+      "central_alloff": {
+        "name": "Alles aus"
+      },
+      "central_allup": {
+        "name": "Alle Storen auf"
+      },
+      "central_alldown": {
+        "name": "Alle Storen ab"
+      }
+    },
+    "cover": {
+      "blind": {
+        "name": "Store {number}"
+      }
+    },
+    "climate": {
+      "thermostat": {
+        "name": "Thermostat"
+      }
+    }
+  }
+}
