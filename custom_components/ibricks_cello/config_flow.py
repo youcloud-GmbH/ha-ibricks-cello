@@ -107,7 +107,10 @@ class CelloConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if manager:
                 manager.retry_after[key] = monotonic() + 30
             return self.async_abort(reason="cannot_connect")
-        if not (status.relays or status.dimmers or status.shutters or status.thermostat or status.central_commands):
+        if not (
+            status.relays or status.dimmers or status.shutters or status.thermostat
+            or status.central_commands or status.measurements
+        ):
             if manager:
                 manager.retry_after[key] = monotonic() + 300
             return self.async_abort(reason="no_controls")

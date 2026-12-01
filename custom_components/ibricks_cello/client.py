@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html import unescape
 from ipaddress import IPv4Address
 import json
@@ -29,6 +29,12 @@ MAX_TEMPERATURE = 28
 TEMPERATURE_STEP = 0.5
 _SHUTTER_COMMANDS = frozenset({"up", "down", "stop", "upstop", "downstop"})
 _CHANNEL = re.compile(r"(relais|dimmer|shutter)_(0|[1-9][0-9]?)")
+_METEO_CHANNEL = re.compile(r"meteo_(0|[1-9][0-9]?)")
+_ROOM_MEASUREMENTS = {
+    ("temp", "temperature1"): ("temperature", -50, 100),
+    ("hum", "humidity"): ("humidity", 0, 100),
+    ("lum", "luminosity"): ("brightness", 0, 1_000_000),
+}
 _COMMAND_EXAMPLE = re.compile(
     r"/rest\?([a-z][a-z0-9_]{0,40})=([a-z0-9.\-]{1,20})(?=[\s<>\"']|$)"
 )
@@ -103,6 +109,7 @@ class CelloStatus:
     shutters: dict[int, ShutterStatus]
     thermostat: ThermostatStatus | None
     central_commands: frozenset[str]
+    measurements: dict[str, float] = field(default_factory=dict)
 
 
 Commands = dict[str, frozenset[str]]
@@ -112,9 +119,10 @@ IdentityCheck = Callable[[CelloStatus], None]
 def parse_help(text: str) -> Commands:
     """Read command examples from the manufacturer's /help page. Never follow its links."""
     commands: dict[str, set[str]] = {}
-    for name, value in _COMMAND_EXAMPLE.findall(unescape(text)):
+    text = unescape(text)
+    for name, value in _COMMAND_EXAMPLE.findall(text):
         commands.setdefault(name, set()).add(value)
-    if not commands:
+    if not commands and not re.search(r"(?:^|[\s>\"'])/rest(?=[\s<\"']|$)", text):
         raise CelloError("The Cello /help response contains no REST command examples")
     return {name: frozenset(values) for name, values in commands.items()}
 
@@ -207,8 +215,21 @@ def parse_status(data: dict, commands: Commands) -> CelloStatus:
     relay_names: dict[int, str] = {}
     dimmer_names: dict[int, str] = {}
     shutters: dict[int, ShutterStatus] = {}
+    measurements: dict[str, float] = {}
     for key, block in data.items():
-        if not isinstance(block, dict) or not (match := _CHANNEL.fullmatch(key)):
+        if not isinstance(block, dict):
+            continue
+        if _METEO_CHANNEL.fullmatch(key):
+            kind, name = block.get("type"), block.get("name")
+            if not isinstance(kind, str) or not isinstance(name, str):
+                continue
+            if definition := _ROOM_MEASUREMENTS.get((kind, name)):
+                measurement, minimum, maximum = definition
+                value = _number(block.get("value"))
+                if value is not None and minimum <= value <= maximum:
+                    measurements[measurement] = value
+            continue
+        if not (match := _CHANNEL.fullmatch(key)):
             continue
         kind, channel = match[1], int(match[2])
         examples = commands.get(key, frozenset())
@@ -241,7 +262,7 @@ def parse_status(data: dict, commands: Commands) -> CelloStatus:
     return CelloStatus(
         model, mac, relays, relay_names, dimmers, dimmer_names, shutters,
         _thermostat(data, commands),
-        frozenset(CENTRAL_COMMANDS) & commands.get("central", frozenset()),
+        frozenset(CENTRAL_COMMANDS) & commands.get("central", frozenset()), measurements,
     )
 
 
@@ -426,6 +447,7 @@ class CelloClient:
             not before.relays.keys() <= status.relays.keys()
             or not before.dimmers.keys() <= status.dimmers.keys()
             or not before.shutters.keys() <= status.shutters.keys()
+            or not before.measurements.keys() <= status.measurements.keys()
             or (before.thermostat is not None and status.thermostat is None)
         ):
             return None

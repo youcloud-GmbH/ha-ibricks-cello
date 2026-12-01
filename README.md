@@ -9,6 +9,7 @@ This integration supports **iBricks Cello V2** wall controllers with a display a
 | Relay or dimmer | One light per output, with on/off state and brightness on dimmers. The built-in night light is disabled by default. |
 | Blind or shade | One cover per active channel. Position ranges from 0% (fully closed) to 100% (fully open). Available commands and calibration determine which controls appear. |
 | Room thermostat | Measured temperature, setpoint and the heating or cooling modes reported by the active controller. If supported, the setpoint can be changed from 16 to 28 °C in 0.5 °C steps. |
+| Room sensors | Separate sensors for reported room temperature (°C), relative humidity (%) and ambient brightness (Cello scale). A Cello that reports only these measurements can also be added. |
 | Central commands | “All off”, “All blinds up” and “All blinds down” appear as switches, disabled by default. Turning one on sends the command once and the switch returns to off. |
 
 ## Connect each Cello V2 to Wi-Fi
@@ -23,7 +24,22 @@ Repeat for the other switches. Home Assistant can discover them once they are on
 
 ## Compatibility
 
-Requires Home Assistant Core 2026.8.0 or later. Tested with Core 2026.8.0 and 2026.11.3. On a Cello 2S, both active blind channels appear as separate covers. A 2R1H with an active heating controller exposes its relay lights and thermostat. The integration determines the available controls from each module’s local REST interface. Home Assistant must be able to reach the Cello over HTTP on its private IPv4 address. To check a module, open `http://<cello-ip>/rest` for its status and `http://<cello-ip>/help` for its supported commands.
+Requires Home Assistant Core 2026.8.0 or later. Tested with Core 2026.8.0 and 2026.11.3. The local interface is part of the **V2 front panel**. The base module determines what is connected to it. [iBricks front panel comparison](https://www.ibricks.ch/hubfs/Vergleich%20Cello%20Oberfl%C3%A4chen.pdf?hsLang=de-ch)
+
+| Base module | Hardware function | What Home Assistant can expose when the Cello reports the channel |
+| --- | --- | --- |
+| 1R1S1H | One switched circuit, one blind, room thermostat | A light, a cover and a climate entity |
+| 2R1H | Two switched circuits, room thermostat | Up to two lights and a climate entity |
+| 2S | Two independent blinds or shades | A cover for each active channel |
+| S36TX | Switching circuit with an external push-button input | The relay output as a light |
+| DIM | Mains light dimmer | A light with brightness control |
+| HLK | Heating, cooling and ventilation controller | A climate entity for an active heating or cooling controller |
+| LED12V | LED strips, including RGBW and tunable white | Brightness on each reported dimmer channel |
+| DALI | Dimmer for DALI lighting | Brightness on each reported dimmer channel |
+
+**RS485, DMX and MOD (Modbus)** are project-specific base modules. Standard relay, dimmer, cover, thermostat and sensor channels from their local REST interface use the same mapping. Custom bus addresses and functions need documentation for that installation. [iBricks catalogue, pp. 11–13](https://www.ibricks.ch/hubfs/Cello%20V2%20Katalog%20A4%20Short%20V1%20Web.pdf?hsLang=de-ch#page=11)
+
+1R1S1H, 2R1H, 2S and S36TX modules have been identified in a physical installation. Automated tests additionally exercise sample DIM, LED12V and DALI responses that use the standard dimmer channel. For other combinations of hardware and firmware, check the actual module. Open `http://<cello-ip>/rest` to see its states and measurements, and `http://<cello-ip>/help` to see its commands. Home Assistant must be able to reach this private IPv4 address over HTTP.
 
 <!-- ha-marketplace:exclude-start -->
 

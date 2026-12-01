@@ -55,6 +55,28 @@ STATUS = {
 
 
 class RestParserTest(unittest.TestCase):
+    def test_matching_rest_channels_are_independent_of_model(self):
+        for model in ("DIM", "DALI", "LED12V", "NewBase-42"):
+            with self.subTest(model=model):
+                data = {key: STATUS[key] for key in ("device_type", "device_id", "sw_version")}
+                data.update(device_subtype=model, dimmer_0={"type": "standard", "value": "63"})
+                status = parse_status(data, parse_help(HELP))
+                self.assertEqual(status.dimmers, {0: 63})
+                self.assertFalse(status.shutters or status.relays or status.thermostat)
+                self.assertFalse(status.measurements)
+
+    def test_room_sensors_require_known_type_name_and_plausible_value(self):
+        data = dict(STATUS, meteo_0={"type": "temp", "name": "raw_temperature", "value": "22"},
+                    meteo_1={"type": "voc", "name": "voc", "value": 0},
+                    meteo_2={"type": "lum", "name": "luminosity", "value": "NaN"},
+                    meteo_3={"type": "hum", "name": "humidity", "value": 101},
+                    meteo_4={"type": "temp", "name": "humidity", "value": "45"},
+                    meteo_5={"type": "temp", "name": "temperature1", "value": False},
+                    meteo_6={"type": [], "name": [], "value": 50})
+        self.assertFalse(parse_status(data, {}).measurements)
+        data["meteo_5"]["value"] = "-1.25"
+        self.assertEqual(parse_status(data, {}).measurements, {"temperature": -1.25})
+
     def test_2s_missing_separator_on_moving_shutters(self):
         data = deepcopy(STATUS)
         for ch, direction in enumerate(("up", "down")):
@@ -174,6 +196,7 @@ class RestClientTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result.thermostat.current_temperature, 25)
 
     async def test_incomplete_or_stale_light_response_reads_status_without_replaying(self):
+        self.data["meteo_3"] = {"type": "hum", "name": "humidity", "value": "42"}
         prior = await self.client.async_read()
         partial = {key: STATUS[key] for key in ("device_type", "device_subtype", "device_id", "sw_version")}
         missing_channel = dict(STATUS)
@@ -182,6 +205,7 @@ class RestClientTest(unittest.IsolatedAsyncioTestCase):
             b"", b"OK", b'{"device_type":',
             json.dumps(STATUS).encode(),  # Still "on" after we requested "off".
             json.dumps(missing_channel).encode(),
+            json.dumps({**STATUS, "relais_0": {"state": "off"}}).encode(),  # Missing the sensor.
             json.dumps({**partial, "relais_0": {"state": "off"}}).encode(),
         ):
             with self.subTest(body=body[:35]):

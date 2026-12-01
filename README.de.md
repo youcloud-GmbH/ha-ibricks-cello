@@ -9,6 +9,7 @@ Diese Integration unterstützt ausschliesslich die Wandschalter **iBricks Cello 
 | Relais oder Dimmer | Eine Leuchte pro Ausgang mit Ein/Aus-Zustand, bei Dimmern zusätzlich mit Helligkeitsregler. Das eingebaute Nachtlicht ist standardmässig deaktiviert. |
 | Store oder Rollo | Eine Store pro aktivem Kanal. 0 % bedeutet geschlossen, 100 % offen. Die verfügbaren Bedienelemente richten sich nach den Befehlen und der Kalibrierung des Kanals. |
 | Raumthermostat | Isttemperatur, Solltemperatur und die vom aktiven Regler gemeldeten Heiz- oder Kühlmodi. Unterstützt das Gerät die Sollwertvorgabe, lassen sich 16 bis 28 °C in Schritten von 0,5 °C einstellen. |
+| Raumsensoren | Einzelne Sensoren für die gemeldete Raumtemperatur (°C), relative Luftfeuchte (%) und Umgebungshelligkeit (Cello-Skala). Auch ein Cello, der ausschliesslich diese Messwerte liefert, lässt sich hinzufügen. |
 | Zentralbefehle | «Alles aus», «Alle Storen auf» und «Alle Storen ab» sind standardmässig deaktivierte Schalter. Beim Einschalten senden sie den jeweiligen Befehl einmal und springen wieder auf «Aus». |
 
 ## Jeden Cello V2 mit dem WLAN verbinden
@@ -23,7 +24,22 @@ Wiederhole das bei den übrigen Schaltern. Sobald sie im WLAN sind, kann Home As
 
 ## Kompatibilität
 
-Benötigt Home Assistant Core 2026.8.0 oder neuer. Getestet mit Core 2026.8.0 und 2026.11.3. Bei einem Cello 2S erscheinen beide aktiven Storenkanäle einzeln. Ein 2R1H mit aktivem Heizungsregler liefert seine Relais als Leuchten und den Raumthermostat. Welche Funktionen ein Modul bietet, liest die Integration direkt über dessen lokale REST-Schnittstelle aus. Home Assistant muss das Modul unter seiner privaten IPv4-Adresse per HTTP erreichen können. Zum Prüfen kannst du `http://<cello-ip>/rest` für den Zustand und `http://<cello-ip>/help` für die unterstützten Befehle öffnen.
+Benötigt Home Assistant Core 2026.8.0 oder neuer. Getestet mit Core 2026.8.0 und 2026.11.3. Die lokale Schnittstelle sitzt in der **V2-Schalteroberfläche**. Das Unterteil bestimmt, welche Verbraucher und Eingänge angeschlossen sind. [iBricks-Vergleich der Schalteroberflächen](https://www.ibricks.ch/hubfs/Vergleich%20Cello%20Oberfl%C3%A4chen.pdf?hsLang=de-ch)
+
+| Unterteil | Funktion der Hardware | Was Home Assistant bei gemeldetem Kanal bereitstellt |
+| --- | --- | --- |
+| 1R1S1H | Ein Schaltausgang, eine Store, Raumthermostat | Eine Leuchte, eine Store und ein Thermostat |
+| 2R1H | Zwei Schaltausgänge, Raumthermostat | Bis zu zwei Leuchten und ein Thermostat |
+| 2S | Zwei unabhängige Storen oder Rollos | Eine Store pro aktivem Kanal |
+| S36TX | Wechselschaltung mit externem Tastereingang | Den Relaisausgang als Leuchte |
+| DIM | Dimmer für Netzspannung | Eine Leuchte mit Helligkeitsregler |
+| HLK | Heizungs-, Kühlungs- und Lüftungsregler | Ein Thermostat bei aktivem Heiz- oder Kühlregler |
+| LED12V | LED-Bänder, auch RGBW und einstellbare Weisstöne | Helligkeitsregler pro gemeldetem Dimmkanal |
+| DALI | Dimmer für DALI-Leuchten | Helligkeitsregler pro gemeldetem Dimmkanal |
+
+**RS485, DMX und MOD (Modbus)** sind projektspezifische Unterteile. Meldet ihre lokale REST-Schnittstelle bekannte Relais-, Dimmer-, Storen-, Thermostat- oder Sensorkanäle, übernimmt Home Assistant diese wie oben beschrieben. Für besondere Busadressen oder Funktionen ist die Dokumentation der jeweiligen Anlage nötig. [iBricks-Katalog, Seiten 11–13](https://www.ibricks.ch/hubfs/Cello%20V2%20Katalog%20A4%20Short%20V1%20Web.pdf?hsLang=de-ch#page=11)
+
+In einer realen Installation wurden die Unterteile 1R1S1H, 2R1H, 2S und S36TX erkannt. Automatisierte Tests prüfen zusätzlich Beispieldaten für DIM, LED12V und DALI mit dem Standard-Dimmkanal. Für weitere Kombinationen aus Unterteil und Firmware kannst du dein eigenes Modul prüfen. Öffne `http://<cello-ip>/rest` für Zustände und Messwerte und `http://<cello-ip>/help` für Befehle. Home Assistant muss die private IPv4-Adresse des Cellos per HTTP erreichen können.
 
 <!-- ha-marketplace:exclude-start -->
 

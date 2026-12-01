@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Discover iBricks Cello devices",
-        "description": "Home Assistant discovers Cello modules on the local network and adds their lights, blinds and thermostats using the REST interface. You can enable central commands for individual devices."
+        "description": "Home Assistant discovers Cello modules on the local network and adds their lights, blinds, thermostats and sensor readings using the REST interface. You can enable central commands for individual devices."
       },
       "manual": {
         "title": "Select a Cello module",
@@ -22,7 +22,7 @@
       "not_cello": "The device does not report a supported iBricks Cello REST interface.",
       "retry_later": "A recent attempt was unsuccessful. Discovery will retry later.",
       "uses_yaml": "The existing Home Assistant YAML package already controls this module.",
-      "no_controls": "The device does not report any supported controls."
+      "no_controls": "The module reports no supported controls or measurements."
     }
   },
   "entity": {
@@ -53,6 +53,17 @@
     "climate": {
       "thermostat": {
         "name": "Thermostat"
+      }
+    },
+    "sensor": {
+      "temperature": {
+        "name": "Room temperature"
+      },
+      "humidity": {
+        "name": "Humidity"
+      },
+      "brightness": {
+        "name": "Ambient brightness"
       }
     }
   }

@@ -15,7 +15,7 @@ from .legacy import has_yaml_relays, remember_yaml_relays
 from .migration import disable_existing_night_light, migrate_controls
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-PLATFORMS = [Platform.LIGHT, Platform.SWITCH, Platform.CLIMATE, Platform.COVER]
+PLATFORMS = [Platform.LIGHT, Platform.SWITCH, Platform.CLIMATE, Platform.COVER, Platform.SENSOR]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:

@@ -53,6 +53,7 @@ class Module:
     thermostat_active: bool = True
     heating_on: bool = False
     firmware: str = "1.2"
+    meteo: dict[int, dict] = field(default_factory=dict)
 
     def status(self):
         data = {
@@ -65,6 +66,8 @@ class Module:
             data[f"dimmer_{channel}"] = {"text": f"Dimmer {channel}", "type": "standard", "value": str(level)}
         for channel, shutter in self.shutters.items():
             data[f"shutter_{channel}"] = shutter
+        for channel, reading in self.meteo.items():
+            data[f"meteo_{channel}"] = reading
         if self.temperature is not None:
             data["director_0"] = {
                 "text": "Heizung", "unit": "°C", "active": "1" if self.thermostat_active else "0",
@@ -427,6 +430,41 @@ class IntegrationTest(IsolatedAsyncioTestCase):
         await self.hass.services.async_call(
             entity_id.split(".")[0], service, {"entity_id": entity_id, **kwargs}, blocking=True
         )
+
+    async def test_sensor_only_cello_follows_reported_measurements_by_mac_and_type(self):
+        await self.enable_discovery()
+        ip = "192.0.2.30"
+        module = Module(NEW, "NewBase", central=(), meteo={
+            0: {"type": "temp", "name": "temperature1", "value": "23.5"},
+            2: {"type": "lum", "name": "luminosity", "value": "0.00"},
+        })
+        self.enterContext(patch.object(module, "help", return_value="<p>/rest Daten abrufen</p>"))
+        self.hosts[ip] = module
+        self.assertEqual((await self.discover(NEW, ip))["type"], "create_entry")
+        temperature = self.entity_id(NEW, "sensor", "meteo_temperature")
+        brightness = self.entity_id(NEW, "sensor", "meteo_brightness")
+        self.assertEqual(set(self.entities(NEW, "sensor")), {temperature, brightness})
+        coordinator = self.entry(NEW).runtime_data
+        module.meteo[3] = {"type": "hum", "name": "humidity", "value": "35.75"}
+        await coordinator.async_refresh()
+        await self.hass.async_block_till_done()
+        humidity = self.entity_id(NEW, "sensor", "meteo_humidity")
+        self.assertEqual(set(self.entities(NEW, "sensor")), {temperature, brightness, humidity})
+        self.assertEqual(self.hass.states.get(temperature).state, "23.5")
+        self.assertEqual(self.hass.states.get(temperature).attributes["unit_of_measurement"], "°C")
+        self.assertEqual(self.hass.states.get(humidity).state, "35.75")
+        self.assertEqual(self.hass.states.get(humidity).attributes["unit_of_measurement"], "%")
+        self.assertEqual(float(self.hass.states.get(brightness).state), 0)
+        self.assertNotIn("unit_of_measurement", self.hass.states.get(brightness).attributes)
+        self.assertFalse(self.entities(NEW, "climate") or self.entities(NEW, "light"))
+        module.meteo.pop(3)
+        await coordinator.async_refresh()
+        self.assertEqual(self.hass.states.get(humidity).state, "unavailable")
+        module.meteo[9] = {"type": "hum", "name": "humidity", "value": "42.5"}
+        await coordinator.async_refresh()
+        self.assertEqual(self.hass.states.get(humidity).state, "42.5")
+        self.assertEqual(len(self.entities(NEW, "sensor")), 3)
+        self.assertFalse(any(url.query for _, url in self.calls))
 
     async def test_night_light_is_opt_in_and_supports_brightness_when_enabled(self):
         await self.enable_discovery()

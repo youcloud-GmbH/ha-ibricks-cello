@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "iBricks Cello automatisch erkennen",
-        "description": "Home Assistant erkennt Cello-Module im lokalen Netzwerk und übernimmt ihre Leuchten, Storen und Thermostate über die REST-Schnittstelle. Die Zentralbefehle kannst du pro Gerät aktivieren."
+        "description": "Home Assistant erkennt Cello-Module im lokalen Netzwerk und übernimmt ihre Leuchten, Storen, Thermostate und Messwerte über die REST-Schnittstelle. Die Zentralbefehle kannst du pro Gerät aktivieren."
       },
       "manual": {
         "title": "Cello-Modul auswählen",
@@ -22,7 +22,7 @@
       "not_cello": "Das Gerät meldet keine unterstützte iBricks-Cello-REST-Schnittstelle.",
       "retry_later": "Der letzte Versuch war erfolglos. Die Erkennung versucht es später erneut.",
       "uses_yaml": "Das bestehende Home-Assistant-YAML-Paket steuert dieses Modul bereits.",
-      "no_controls": "Das Modul bietet über REST keine unterstützten Bedienelemente an."
+      "no_controls": "Das Modul meldet keine unterstützten Funktionen oder Messwerte."
     }
   },
   "entity": {
@@ -53,6 +53,17 @@
     "climate": {
       "thermostat": {
         "name": "Thermostat"
+      }
+    },
+    "sensor": {
+      "temperature": {
+        "name": "Raumtemperatur"
+      },
+      "humidity": {
+        "name": "Luftfeuchtigkeit"
+      },
+      "brightness": {
+        "name": "Helligkeit"
       }
     }
   }
