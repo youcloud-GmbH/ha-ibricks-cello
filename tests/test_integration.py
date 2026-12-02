@@ -544,6 +544,30 @@ class IntegrationTest(IsolatedAsyncioTestCase):
         self.assertEqual(updated.attributes["current_position"], 16)
         self.assertEqual(updated.attributes["current_tilt_position"], 41)
 
+    async def test_cover_motion_stops_at_reported_destination_and_preserves_departures(self):
+        await self.enable_discovery()
+        ip = "192.0.2.30"
+        module = Module(BLINDS, "2S", shutters={0: shutter()})
+        self.hosts[ip] = module
+        await self.discover(BLINDS, ip)
+        cover = self.entity_id(BLINDS, "cover", "shutter_0")
+        coordinator = self.entry(BLINDS).runtime_data
+        for firmware in ("1.2", "1.1.2920"):
+            module.firmware = firmware
+            for opening, direction, expected in (
+                (100, "up", "open"), (0, "down", "closed"),
+                (99.51, "up", "open"), (0.49, "down", "closed"),
+                (99.49, "up", "opening"), (0.51, "down", "closing"),
+                (0, "up", "opening"), (100, "down", "closing"),
+                (40, "stop", "open"), (None, "up", "opening"), (None, "down", "closing"),
+            ):
+                with self.subTest(firmware=firmware, opening=opening, direction=direction):
+                    reported = 100 - opening if firmware == "1.1.2920" and opening is not None else opening
+                    module.shutters[0] = shutter(str(reported), state=direction)
+                    await coordinator.async_refresh()
+                    self.assertEqual(self.hass.states.get(cover).state, expected)
+        self.assertFalse([url for _, url in self.calls if url.query])
+
     async def test_rest_identifies_slat_controls_per_channel_and_refresh(self):
         await self.enable_discovery()
         ip = "192.0.2.22"
@@ -715,7 +739,7 @@ class IntegrationTest(IsolatedAsyncioTestCase):
         await self.call(cover_id, "set_cover_position", position=0)
         self.assertEqual([url.query_string for _, url in self.calls if url.query], ["shutter_0=down"])
         self.assertEqual(self.hass.states.get(cover_id).state, "closing")
-        room.shutters[0].update(act_pos="100", state="stop")
+        room.shutters[0].update(act_pos="100", state="down")
         await self.entry(BLINDS).runtime_data.async_refresh()
         await self.hass.async_block_till_done()
         self.assertEqual(self.hass.states.get(cover_id).state, "closed")

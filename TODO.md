@@ -8,5 +8,3 @@ Die Anfrage an iBricks ist versendet. Sobald die Antwort vorliegt, die bestätig
 - Bei Storen die Bedeutung der Endwerte, native Befehle für Zielhöhe und Lamellenwinkel sowie die Erkennung von Storen ohne Lamellen prüfen. Die zeitgesteuerte Ansteuerung in HA berücksichtigen, wenn ein Modell nur Fahr- und Stoppbefehle unterstützt.
 - Für HLK, S36TX und weitere von iBricks genannte Unterteile die vorhandenen Ausgänge, Eingänge und Betriebsarten abgleichen. Für RS485-, DMX- und MOD-Varianten klären, welche angeschlossenen Funktionen über den Cello lokal erreichbar sind.
 - Angaben zu lokalen Statusmeldungen und empfohlenen Abfrageintervallen für beide Projekte auswerten. Anonymisierte Beispiele von `/rest` und `/help` nach Modell und Firmware als Testfälle verwenden.
-
-Unabhängig von der Herstellerantwort ist in HA noch zu prüfen, ob die Fahranzeige bei erreichter Endlage wie in iDeheim korrigiert werden soll.

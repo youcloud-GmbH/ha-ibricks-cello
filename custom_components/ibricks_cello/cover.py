@@ -86,11 +86,15 @@ class CelloBlind(CelloEntity, CoverEntity):
 
     @property
     def is_opening(self) -> bool | None:
-        return shutter.state == "up" if (shutter := self._shutter) and shutter.state else None
+        if (shutter := self._shutter) is None or shutter.state is None:
+            return None
+        return shutter.state == "up" and shutter.position != 100
 
     @property
     def is_closing(self) -> bool | None:
-        return shutter.state == "down" if (shutter := self._shutter) and shutter.state else None
+        if (shutter := self._shutter) is None or shutter.state is None:
+            return None
+        return shutter.state == "down" and shutter.position != 0
 
     async def async_open_cover(self, **kwargs: Any) -> None:
         await self.coordinator.async_shutter(self.channel, "up")
