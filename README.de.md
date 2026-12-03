@@ -72,7 +72,9 @@ Bei Relais und Dimmern übernimmt HA den Gerätestatus aus der Befehlsantwort, w
 
 Der Cello meldet die Höhe in `act_pos` und die Lamellenstellung in `act_lam`. Home Assistant fragt den Zustand im Ruhezustand etwa alle zwei Sekunden ab, während einer gemeldeten Fahrt etwa jede Sekunde. Bei 2S und 1R1S1H mit Firmware 1.1.2920 rechnet die Integration den gemeldeten Schliessgrad in Prozent offen um.
 
-Für Zwischenhöhen nutzt die Integration die gemeldete Position, die kalibrierten Fahrzeiten und die Befehle Auf, Ab und Stopp. Ein Neigungsregler setzt eine gültige Neigungsrückmeldung, Öffnungs- und Schliesszeiten der Lamellen von jeweils höchstens zehn Sekunden und dieselben drei Befehle voraus. Die Integration bewegt die Lamellen für die berechnete Dauer und liest die erreichte Stellung zurück. Bei kurzen Bewegungen beeinflusst die WLAN-Laufzeit die Genauigkeit. Fehlt ein Regler, prüfe die Kalibrierung dieses Kanals am Cello.
+Für Zwischenhöhen nutzt die Integration die gemeldete Position, die kalibrierten Fahrzeiten und die Befehle Auf, Ab und Stopp. Wenn du den Regler während der Fahrt verschiebst, vergleicht Home Assistant das neue Ziel mit der gemeldeten Öffnung. Liegt das Ziel in Fahrtrichtung, fährt die Store bis zum neuen Ziel weiter. Liegt es hinter ihr, wechselt sie die Richtung. Einen bereits gesendeten Stopp wartet die Integration vor dem Richtungswechsel ab.
+
+Ein Neigungsregler setzt eine gültige Neigungsrückmeldung, Öffnungs- und Schliesszeiten der Lamellen von jeweils höchstens zehn Sekunden und dieselben drei Befehle voraus. Die Integration bewegt die Lamellen für die berechnete Dauer und liest die erreichte Stellung zurück. Bei kurzen Bewegungen beeinflusst die WLAN-Laufzeit die Genauigkeit. Fehlt ein Regler, prüfe die Kalibrierung dieses Kanals am Cello.
 
 ## Apple Home (optional)
 

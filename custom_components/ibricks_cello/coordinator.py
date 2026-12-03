@@ -45,6 +45,11 @@ class _Movement:
     tilt: bool
     travel: float
     deadline: float
+    started_at: float
+    reversing: bool = False
+    observed_moving: bool = False
+    stopping: bool = False
+    error: CelloError | None = None
     halt: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
 
@@ -184,11 +189,13 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
     async def async_shutter(self, channel: int, direction: str) -> None:
         if direction not in ("up", "down", "stop"):
             raise ServiceValidationError("Ungültiger Storenbefehl.")
+        if direction in ("up", "down"):
+            await self.async_set_position(channel, 100 if direction == "up" else 0)
+            return
         async with self._admission:
             interrupted = await self._interrupt(channel)
             shutter = self.data.shutters.get(channel)
-            if (interrupted and self.last_update_success and direction == "stop"
-                    and shutter and shutter.state == "stop"):
+            if interrupted and self.last_update_success and shutter and shutter.state == "stop":
                 return
             await self._async_command(self.client.async_shutter, channel, direction, reuse_status=True)
 
@@ -233,69 +240,135 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
     async def _set_target(self, channel: int, target: int, *, tilt: bool) -> None:
         if type(target) is not int or not 0 <= target <= 100:
             raise ServiceValidationError("Die Zielposition muss zwischen 0 und 100 liegen.")
-        if not tilt and target in (0, 100):
-            await self.async_shutter(channel, "up" if target == 100 else "down")
-            return
         async with self._admission:
             if self._closing:
                 raise HomeAssistantError("Die Integration wird beendet.")
             try:
-                status = await self._read_start_position()
-                shutter = self._target_shutter(status, channel, tilt)
-                pending = self._movements.get(channel)
-                if (pending and not pending.halt.is_set() and shutter.state == pending.direction
-                        and (pending.target, pending.tilt) == (target, tilt)):
-                    return
-                # An unsupported tilt request must not stop a valid height move.
-                if await self._interrupt(channel):
-                    status = await self._read_start_position()
-                    shutter = self._target_shutter(status, channel, tilt)
-                if not tilt and shutter.state in ("up", "down"):
-                    # A height request supersedes e.g. a previous full-open command.
-                    # A slat request is only valid for an already stationary blind.
-                    await self._async_command(self.client.async_shutter, channel, "stop")
-                    status = self.data
-                    shutter = self._target_shutter(status, channel, tilt)
-                # Some Cellos keep reporting the last direction at an end stop.
-                at_end_stop = (shutter.state, shutter.position) in (("down", 0), ("up", 100))
-                if shutter.state != "stop" and (tilt or not at_end_stop):
-                    raise UnsupportedControlError("Die Store muss vor der Zieleinstellung stillstehen.")
-                current = shutter.tilt if tilt else shutter.position
-                if target == current:
-                    return
-                up = target > current
-                if tilt:
-                    travel = shutter.time_tilt_open if up else shutter.time_tilt_close
-                    allowance = 0
-                else:
-                    travel = shutter.time_up if up else shutter.time_down
-                    # The initial motion can first adjust the slats before height changes.
-                    slat_time = (shutter.time_tilt_open if up else shutter.time_tilt_close) or 0
-                    allowance = 0
-                    if shutter.has_slats and slat_time <= _MAX_SLAT_SECONDS:
-                        remaining_tilt = 100 - shutter.tilt if up else shutter.tilt
-                        allowance = slat_time * remaining_tilt / 100
-                duration = travel * abs(target - current) / 100
-                deadline = self.hass.loop.time() + duration + allowance
-                move = _Movement(status, "up" if up else "down", target, tilt, travel, deadline)
-                try:
-                    # A slow initial HTTP response must not postpone the scheduled STOP.
-                    async with asyncio.timeout_at(deadline):
-                        await self._send(channel, move.direction, status)
-                except (UnsupportedControlError, NotCelloError):
-                    raise
-                except (TimeoutError, CelloError, asyncio.CancelledError):
-                    await self._stop_and_read(channel, move)
-                    raise
-                self._movements[channel] = move
-                move.task = self.hass.async_create_background_task(
-                    self._finish_move(channel, move), f"Cello {self._mac} shutter {channel} stop"
-                )
+                await self._change_target(channel, target, tilt)
             except UnsupportedControlError as err:
                 raise ServiceValidationError(str(err)) from err
             except (CelloError, TimeoutError) as err:
                 self.async_set_update_error(err)
                 raise HomeAssistantError("Die Storenfahrt konnte nicht bestätigt werden.") from err
+
+    async def _change_target(self, channel: int, target: int, tilt: bool) -> None:
+        pending = self._movements.get(channel)
+        endpoint = not tilt and target in (0, 100)
+        status = None
+        if endpoint and pending and not pending.tilt:
+            status = await self._read_start_position()
+        if endpoint and (status is None or not self._can_target(status.shutters.get(channel), False)):
+            # Full open/close is supported even without calibrated travel times.
+            if pending:
+                await self._interrupt(channel)
+                if pending.error:
+                    raise pending.error
+            direction = "up" if target == 100 else "down"
+            await self._async_command(self.client.async_shutter, channel, direction, reuse_status=True)
+            return
+
+        if status is None:
+            status = await self._read_start_position()
+        shutter = self._target_shutter(status, channel, tilt)
+        driving = shutter.state
+        if pending:
+            if (not tilt and not pending.tilt and not pending.stopping
+                    and driving != pending.direction):
+                status = await self._read_start_position()
+                shutter = self._target_shutter(status, channel, tilt)
+                driving = shutter.state
+                # Early feedback may describe the state before a start or reversal.
+                previous_state = driving == "stop" or (pending.reversing and driving in ("up", "down"))
+                if (previous_state and not pending.observed_moving
+                        and self.hass.loop.time() - pending.started_at < 1):
+                    driving = pending.direction
+            if (self._movements.get(channel) is not pending or pending.stopping or pending.halt.is_set()
+                    or pending.tilt != tilt or driving != pending.direction or (tilt and target != pending.target)):
+                # Once a STOP has been dispatched, its readback and retries
+                # belong to the old drive and must finish before starting another.
+                pending.halt.set()
+                await asyncio.shield(pending.task)
+                if pending.error is not None:
+                    raise pending.error
+                pending = None
+                status = await self._read_start_position()
+                shutter = self._target_shutter(status, channel, tilt)
+                driving = shutter.state
+            elif pending.target == target:
+                return
+
+        at_end_stop = (shutter.state, shutter.position) in (("down", 0), ("up", 100))
+        if not tilt and at_end_stop and pending is None and not endpoint:
+            # Some firmwares keep reporting the last direction at the end stop.
+            await self._async_command(self.client.async_shutter, channel, "stop")
+            status = self.data
+            shutter = self._target_shutter(status, channel, tilt)
+            driving = shutter.state
+        if driving is None or (tilt and driving != "stop"):
+            raise UnsupportedControlError("Die Store muss vor der Zieleinstellung stillstehen.")
+        await self._drive_to_target(channel, target, tilt, status, driving, pending)
+
+    async def _drive_to_target(
+        self, channel: int, target: int, tilt: bool, status: CelloStatus,
+        driving: str, pending: _Movement | None,
+    ) -> None:
+        """Transfer the one scheduled stop to the latest target on this motor."""
+        shutter = status.shutters[channel]
+        current = shutter.tilt if tilt else shutter.position
+        if target == current:
+            if pending:
+                await self._interrupt(channel)
+                if pending.error is not None:
+                    raise pending.error
+            elif driving in ("up", "down"):
+                await self._async_command(self.client.async_shutter, channel, "stop", reuse_status=True)
+            return
+
+        up = target > current
+        direction = "up" if up else "down"
+        continuing = not tilt and driving == direction
+        travel = shutter.time_up if up else shutter.time_down
+        allowance = 0
+        if tilt:
+            travel = shutter.time_tilt_open if up else shutter.time_tilt_close
+        elif shutter.has_slats:
+            slat_time = shutter.time_tilt_open if up else shutter.time_tilt_close
+            if slat_time <= _MAX_SLAT_SECONDS:
+                remaining_tilt = 100 - shutter.tilt if up else shutter.tilt
+                allowance = slat_time * remaining_tilt / 100
+        now = self.hass.loop.time()
+        # Recalculate from measured opening even if the motor is behind its original schedule.
+        deadline = now + travel * abs(target - current) / 100 + allowance
+        move = _Movement(
+            status, direction, target, tilt, travel, deadline, started_at=now,
+            reversing=driving in ("up", "down") and not continuing,
+            observed_moving=continuing and shutter.state == direction,
+        )
+        if pending and continuing:
+            move.started_at = pending.started_at
+            move.reversing = pending.reversing and not move.observed_moving
+        if pending:
+            # Retire ownership synchronously: its observer cannot stop or remove a successor.
+            self._movements.pop(channel)
+            pending.halt.set()
+        if not continuing:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    await self._send(channel, direction, status)
+            except (UnsupportedControlError, NotCelloError):
+                raise
+            except (TimeoutError, CelloError, asyncio.CancelledError):
+                await self._stop_and_read(channel, move)
+                raise
+        if not tilt and target in (0, 100):
+            # The hardware handles the end stop. Continuing to it needs no write.
+            if not continuing:
+                await self._read_and_publish()
+            return
+        self._movements[channel] = move
+        move.task = self.hass.async_create_background_task(
+            self._finish_move(channel, move), f"Cello {self._mac} shutter {channel} stop"
+        )
 
     async def _send(self, channel: int, direction: str, status: CelloStatus) -> None:
         await self.client.async_send_shutter(
@@ -336,7 +409,8 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
                     async with asyncio.timeout(_STOP_IO_TIMEOUT):
                         move.status = await self._read_and_publish()
                     follow_up = move.status.shutters.get(channel)
-                    if follow_up and follow_up.state == shutter.state:
+                    if (follow_up and follow_up.state == shutter.state
+                            and (shutter.state == "stop" or not move.reversing)):
                         return
             except IncompleteStatusError as err:
                 error = err
@@ -355,18 +429,22 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
                 send_stop = False
                 raise
             finally:
-                if send_stop:
+                if send_stop and self._movements.get(channel) is move:
+                    move.stopping = True
                     await self._stop_and_read(channel, move)
         except CelloError as err:
+            if self._movements.get(channel) is not move:
+                return
+            move.error = err
             self.async_set_update_error(err)
             _LOGGER.warning("Could not confirm shutter %s on %s after movement: %s", channel, self._mac, err)
         finally:
-            self._movements.pop(channel, None)
+            if self._movements.get(channel) is move:
+                self._movements.pop(channel)
 
     async def _wait_for_target(self, channel: int, move: _Movement) -> bool:
         """Preserve the stop deadline across failed reads or stale motion reports."""
         opposite_seen = False
-        observed_moving = False
         stopped_at = None
         while not move.halt.is_set():
             remaining = move.deadline - self.hass.loop.time()
@@ -403,16 +481,17 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
             move.status = status
             if shutter.state in ("up", "down") and shutter.state != move.direction:
                 # One delayed sample can still describe the preceding command.
-                if opposite_seen:
+                if opposite_seen and not move.reversing:
                     return False
                 opposite_seen = True
                 stopped_at = None
                 continue
             opposite_seen = False
             if shutter.state == move.direction:
-                observed_moving = True
+                move.observed_moving = True
+                move.reversing = False
                 stopped_at = None
-            elif observed_moving:
+            elif move.observed_moving:
                 # A wall stop ends this target. Preserve an explicit STOP in
                 # case stationary readings lag a physically moving drive.
                 if stopped_at == actual:

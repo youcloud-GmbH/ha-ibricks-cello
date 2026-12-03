@@ -72,6 +72,10 @@ class RestBlind:
         self.device_id = "iBC2G114335C000008"
 
     @property
+    def commands(self):
+        return [event for event in self.log if event in {"up", "down", "stop"}]
+
+    @property
     def opening(self):
         sign = {"up": 1, "down": -1, "stop": 0}[self.direction]
         distance = (self.loop.time() - self.started) * 100 / self.stroke
@@ -171,6 +175,200 @@ class CoordinatorTest(IsolatedAsyncioTestCase):
         await self.coordinator.async_refresh()
         self.enterContext(patch("custom_components.ibricks_cello.coordinator._FEEDBACK_INTERVAL", 0.025))
         return motor, CelloBlind(self.entry, 0)
+
+    async def test_retarget_extends_closing_without_intermediate_stop(self):
+        motor, cover = await self.use_slider()
+        await cover.async_set_cover_position(position=50)
+        await asyncio.wait_for(motor.motion_seen.wait(), timeout=0.5)
+        for target in (45, 40, 35, 30):
+            await cover.async_set_cover_position(position=target)
+            self.assertEqual(motor.commands, ["down"])
+        await self.coordinator._movements[0].task
+        self.assertEqual(motor.commands, ["down", "stop"])
+        self.assertAlmostEqual(motor.opening, 30, delta=4)
+
+    async def test_retarget_shortens_opening_without_intermediate_stop(self):
+        motor, cover = await self.use_slider()
+        motor.anchor = 20
+        await cover.async_set_cover_position(position=85)
+        await asyncio.wait_for(motor.motion_seen.wait(), timeout=0.5)
+        await cover.async_set_cover_position(position=50)
+        self.assertEqual(motor.commands, ["up"])
+        await self.coordinator._movements[0].task
+        self.assertEqual(motor.commands, ["up", "stop"])
+        self.assertAlmostEqual(motor.opening, 50, delta=4)
+
+    async def test_retarget_uses_actual_opening_to_reverse_and_retires_old_stop(self):
+        motor, cover = await self.use_slider()
+        motor.anchor = 60
+        started = motor.loop.time()
+        await cover.async_set_cover_position(position=30)
+        await asyncio.wait_for(motor.motion_seen.wait(), timeout=0.5)
+        # The second request reaches the Cello when the blind is at 40%.
+        motor.anchor = 40
+        motor.started = motor.loop.time()
+        await cover.async_set_cover_position(position=50)
+        self.assertEqual(motor.direction, "up")
+        await self.coordinator._movements[0].task
+        # Observe beyond the discarded deadline for the original 60 -> 30 stroke.
+        await asyncio.sleep(max(0, started + motor.stroke * 0.30 + 0.10 - motor.loop.time()))
+        self.assertEqual(motor.commands, ["down", "up", "stop"])
+        self.assertEqual(motor.direction, "stop")
+        self.assertAlmostEqual(motor.opening, 50, delta=4)
+
+    async def test_retarget_endpoint_then_intermediate_keeps_same_drive(self):
+        motor, cover = await self.use_slider()
+        motor.anchor = 65
+        await cover.async_set_cover_position(position=50)
+        await asyncio.wait_for(motor.motion_seen.wait(), timeout=0.5)
+        await cover.async_set_cover_position(position=0)
+        self.assertEqual(motor.commands, ["down"])
+        # Pass the original 50% target on the way to the physical end stop.
+        async with asyncio.timeout(0.8):
+            while motor.opening > 45:
+                await asyncio.sleep(0.01)
+        await cover.async_set_cover_position(position=30)
+        self.assertEqual(motor.commands, ["down"])
+        await self.coordinator._movements[0].task
+        self.assertEqual(motor.commands, ["down", "stop"])
+        self.assertAlmostEqual(motor.opening, 30, delta=4)
+
+    async def test_retarget_from_wall_or_full_travel_adopts_running_direction(self):
+        motor, cover = await self.use_slider()
+        motor.anchor = 70
+        motor.started = motor.loop.time()
+        motor.direction = "down"  # The wall control started this drive.
+        await cover.async_set_cover_position(position=50)
+        self.assertEqual(motor.commands, [])
+        await self.coordinator._movements[0].task
+        self.assertEqual(motor.commands, ["stop"])
+        self.assertAlmostEqual(motor.opening, 50, delta=4)
+
+    async def test_retarget_waits_for_already_dispatched_stop_before_reversing(self):
+        motor, cover = await self.use_slider()
+        client = self.coordinator.client
+        stop_dispatched = asyncio.Event()
+        deliver_stop = asyncio.Event()
+        reading_confirmation = asyncio.Event()
+        accept_confirmation = asyncio.Event()
+
+        async def delay_first_stop(path, **kwargs):
+            if path == "rest?shutter_0=stop" and not stop_dispatched.is_set():
+                stop_dispatched.set()
+                await deliver_stop.wait()
+            elif path == "rest" and motor.direction == "stop" and deliver_stop.is_set():
+                if not reading_confirmation.is_set():
+                    reading_confirmation.set()
+                    await accept_confirmation.wait()
+            return await motor.request(path, **kwargs)
+
+        client._request = delay_first_stop
+        await cover.async_set_cover_position(position=90)
+        await asyncio.wait_for(stop_dispatched.wait(), timeout=0.8)
+        replacement = asyncio.create_task(cover.async_set_cover_position(position=98))
+        try:
+            await asyncio.sleep(0.04)
+            self.assertEqual(motor.commands, ["down"])
+            deliver_stop.set()
+            await asyncio.wait_for(reading_confirmation.wait(), timeout=0.6)
+            self.assertEqual(motor.commands, ["down", "stop"])
+        finally:
+            deliver_stop.set()
+            accept_confirmation.set()
+            await replacement
+        await self.coordinator._movements[0].task
+        self.assertEqual(motor.commands, ["down", "stop", "up", "stop"])
+        self.assertAlmostEqual(motor.opening, 98, delta=4)
+
+    async def test_retarget_failed_reversal_retries_stop_of_original_drive(self):
+        motor, cover = await self.use_slider()
+        motor.anchor = 70
+        await cover.async_set_cover_position(position=30)
+        await asyncio.wait_for(motor.motion_seen.wait(), timeout=0.5)
+
+        async def lose_reversal_and_first_stop(path, **kwargs):
+            if path == "rest?shutter_0=up":
+                motor.log.append("lost up")
+                motor.unconfirmed_stop = "lost"
+                raise CelloError("The reversing command did not reach the motor")
+            return await motor.request(path, **kwargs)
+
+        self.coordinator.client._request = lose_reversal_and_first_stop
+        with self.assertRaises(HomeAssistantError):
+            await cover.async_set_cover_position(position=85)
+        self.assertEqual([e for e in motor.log if e != "status"],
+                         ["down", "lost up", "lost stop", "stop"])
+        self.assertEqual(motor.direction, "stop")
+        self.assertGreater(motor.opening, 0)
+
+    async def test_retarget_measured_distance_overrides_elapsed_shortened_deadline(self):
+        motor, cover = await self.use_slider()
+        await cover.async_set_cover_position(position=30)
+        # Simulate a drive that needed 0.3 s before it began lowering.
+        motor.started += 0.30
+        async with asyncio.timeout(0.9):
+            while motor.opening > 96:
+                await asyncio.sleep(0.01)
+        # A timer derived only from the initial 100% would have reached
+        # 86% after 0.28 s. The latest physical reading still shows 96%.
+        await cover.async_set_cover_position(position=86)
+        await self.coordinator._movements[0].task
+        self.assertEqual(motor.commands, ["down", "stop"])
+        self.assertAlmostEqual(motor.opening, 86, delta=3)
+
+    async def test_retarget_immediately_after_start_ignores_delayed_idle_reports(self):
+        motor, cover = await self.use_slider()
+        await cover.async_set_cover_position(position=85)
+        stale_reports = 2
+
+        async def lagging_status(path, **kwargs):
+            nonlocal stale_reports
+            if path == "rest" and motor.direction == "down" and stale_reports:
+                stale_reports -= 1
+                motor.next_reported_state = "stop"
+            return await motor.request(path, **kwargs)
+
+        self.coordinator.client._request = lagging_status
+        await cover.async_set_cover_position(position=70)
+        self.assertEqual(motor.commands, ["down"])
+        await self.coordinator._movements[0].task
+        self.assertEqual(motor.log.count("stale stop"), 2)
+        self.assertEqual(motor.commands, ["down", "stop"])
+        self.assertAlmostEqual(motor.opening, 70, delta=4)
+
+    async def test_retarget_immediately_after_reverse_ignores_old_direction(self):
+        motor, cover = await self.use_slider()
+        motor.anchor = 60
+        await cover.async_set_cover_position(position=20)
+        motor.anchor = 40
+        motor.started = motor.loop.time()
+        await cover.async_set_cover_position(position=50)
+        remaining = 4
+
+        async def lagging_status(path, **kwargs):
+            nonlocal remaining
+            if path == "rest" and motor.direction == "up" and remaining:
+                motor.next_reported_state = "down"
+                remaining -= 1
+            return await motor.request(path, **kwargs)
+
+        self.coordinator.client._request = lagging_status
+        await cover.async_set_cover_position(position=65)
+        self.assertEqual(motor.commands, ["down", "up"])
+        await self.coordinator._movements[0].task
+        self.assertEqual(motor.commands, ["down", "up", "stop"])
+        self.assertAlmostEqual(motor.opening, 65, delta=4)
+
+    async def test_retarget_to_current_opening_stops_without_restarting(self):
+        motor, cover = await self.use_slider()
+        await cover.async_set_cover_position(position=45)
+        await asyncio.wait_for(motor.motion_seen.wait(), timeout=0.5)
+        motor.anchor = 70
+        motor.started = motor.loop.time()
+        await cover.async_set_cover_position(position=70)
+        self.assertEqual(motor.commands, ["down", "stop"])
+        self.assertEqual(motor.direction, "stop")
+        self.assertAlmostEqual(motor.opening, 70, delta=2)
 
     async def test_slider_follow_on_target_stops_at_30_after_50(self):
         motor, cover = await self.use_slider()
@@ -532,9 +730,9 @@ class CoordinatorTest(IsolatedAsyncioTestCase):
             await self.coordinator.async_set_tilt(0, 50)
         self.assertFalse(self.motor.commands)
         await self.coordinator.async_set_position(0, 70)
-        self.assertEqual(self.motor.commands, ["stop", "up"])
+        self.assertEqual(self.motor.commands, [])
         await self.coordinator.async_shutter(0, "stop")
-        self.assertEqual(self.motor.commands, ["stop", "up", "stop"])
+        self.assertEqual(self.motor.commands, ["stop"])
 
     async def test_wrong_device_never_receives_scheduled_stop(self):
         await self.coordinator.async_set_position(0, 90)

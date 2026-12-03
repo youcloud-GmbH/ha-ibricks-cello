@@ -72,7 +72,9 @@ For relays and dimmers, a complete device response that confirms the requested s
 
 The Cello reports height in `act_pos` and slat tilt in `act_lam`. Home Assistant polls about every two seconds at rest and every second during reported travel. On 2S and 1R1S1H firmware 1.1.2920, the integration converts the device’s percentage closed to percentage open.
 
-Intermediate height uses the reported position, calibrated travel times and the Cello’s up/down/stop commands. A tilt control requires a valid tilt reading, calibrated opening and closing times of up to ten seconds each, and up/down/stop support. The integration drives the slats for the calculated time, then reads back the result. Wi-Fi latency affects short movements. If a slider is missing, check that channel’s calibration on the Cello.
+Intermediate height uses the reported position, calibrated travel times and the Cello’s up/down/stop commands. When you adjust the slider during travel, Home Assistant compares the new target with the reported opening. The blind keeps moving if the target is ahead and reverses if it has already passed it. If a stop has already been sent, the integration waits for confirmation before reversing.
+
+A tilt control requires a valid tilt reading, calibrated opening and closing times of up to ten seconds each, and up/down/stop support. The integration drives the slats for the calculated time, then reads back the result. Wi-Fi latency affects short movements. If a slider is missing, check that channel’s calibration on the Cello.
 
 ## Apple Home (optional)
 
