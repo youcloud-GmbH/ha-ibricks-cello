@@ -16,6 +16,7 @@ from .client import (
     CelloClient,
     CelloError,
     CelloStatus,
+    IncompleteStatusError,
     NotCelloError,
     ShutterStatus,
     UnsupportedControlError,
@@ -28,6 +29,8 @@ _IDLE_INTERVAL = timedelta(seconds=2)
 _MOVING_INTERVAL = timedelta(seconds=1)
 _COMMAND_STATUS_MAX_AGE = 3.0
 _FEEDBACK_INTERVAL = 0.5
+_STOP_ATTEMPTS = 3
+_STOP_IO_TIMEOUT = 1.5
 _MAX_SLAT_SECONDS = 10
 _MAX_TRAVEL_SECONDS = 15 * 60
 
@@ -90,8 +93,9 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
             self._check_address()
             status = await self.client.async_read()
             self._check_identity(status)
-        except NotCelloError:
-            self._identity_lost = True
+        except NotCelloError as err:
+            if not isinstance(err, IncompleteStatusError):
+                self._identity_lost = True
             raise
         self._record_observation(status)
         return status
@@ -132,7 +136,7 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
             except UnsupportedControlError as err:
                 raise ServiceValidationError(str(err)) from err
             except CelloError as err:
-                if isinstance(err, NotCelloError):
+                if isinstance(err, NotCelloError) and not isinstance(err, IncompleteStatusError):
                     self._identity_lost = True
                 self.async_set_update_error(err)
                 raise HomeAssistantError(str(err)) from err
@@ -214,6 +218,18 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
             raise UnsupportedControlError("Rückmeldung, Fahrzeit oder Stoppbefehl fehlen.")
         return shutter
 
+    async def _read_start_position(self) -> CelloStatus:
+        # A partial reply or network error before dispatch is safe to read again.
+        try:
+            return await self._read_and_publish()
+        except IncompleteStatusError:
+            pass
+        except NotCelloError:
+            raise
+        except CelloError:
+            pass
+        return await self._read_and_publish()
+
     async def _set_target(self, channel: int, target: int, *, tilt: bool) -> None:
         if type(target) is not int or not 0 <= target <= 100:
             raise ServiceValidationError("Die Zielposition muss zwischen 0 und 100 liegen.")
@@ -224,11 +240,15 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
             if self._closing:
                 raise HomeAssistantError("Die Integration wird beendet.")
             try:
-                status = await self._read_and_publish()
+                status = await self._read_start_position()
                 shutter = self._target_shutter(status, channel, tilt)
+                pending = self._movements.get(channel)
+                if (pending and not pending.halt.is_set() and shutter.state == pending.direction
+                        and (pending.target, pending.tilt) == (target, tilt)):
+                    return
                 # An unsupported tilt request must not stop a valid height move.
                 if await self._interrupt(channel):
-                    status = await self._read_and_publish()
+                    status = await self._read_start_position()
                     shutter = self._target_shutter(status, channel, tilt)
                 if not tilt and shutter.state in ("up", "down"):
                     # A height request supersedes e.g. a previous full-open command.
@@ -236,7 +256,9 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
                     await self._async_command(self.client.async_shutter, channel, "stop")
                     status = self.data
                     shutter = self._target_shutter(status, channel, tilt)
-                if shutter.state != "stop":
+                # Some Cellos keep reporting the last direction at an end stop.
+                at_end_stop = (shutter.state, shutter.position) in (("down", 0), ("up", 100))
+                if shutter.state != "stop" and (tilt or not at_end_stop):
                     raise UnsupportedControlError("Die Store muss vor der Zieleinstellung stillstehen.")
                 current = shutter.tilt if tilt else shutter.position
                 if target == current:
@@ -249,7 +271,10 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
                     travel = shutter.time_up if up else shutter.time_down
                     # The initial motion can first adjust the slats before height changes.
                     slat_time = (shutter.time_tilt_open if up else shutter.time_tilt_close) or 0
-                    allowance = slat_time if shutter.has_slats and slat_time <= _MAX_SLAT_SECONDS else 0
+                    allowance = 0
+                    if shutter.has_slats and slat_time <= _MAX_SLAT_SECONDS:
+                        remaining_tilt = 100 - shutter.tilt if up else shutter.tilt
+                        allowance = slat_time * remaining_tilt / 100
                 duration = travel * abs(target - current) / 100
                 deadline = self.hass.loop.time() + duration + allowance
                 move = _Movement(status, "up" if up else "down", target, tilt, travel, deadline)
@@ -278,13 +303,48 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
         )
 
     async def _stop_and_read(self, channel: int, move: _Movement) -> None:
-        # A concurrent poll can discover a different device at the old IP.
-        # Without a DHCP observation, also reverify slow or stale snapshots.
-        stale = self.hass.loop.time() - self._last_observation > _FEEDBACK_INTERVAL
-        if self._identity_lost or (stale and address_matches(self.hass, self._mac, self.client.host) is None):
-            move.status = await self._read_and_publish()
-        await self._send(channel, "stop", move.status)
-        await self._read_and_publish()
+        # STOP is idempotent. Read back even after a lost acknowledgement, so
+        # delivery uncertainty never causes a second movement command.
+        error = None
+        for attempt in range(_STOP_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(0.1 * attempt)
+            try:
+                owner = self._check_address()
+                stale = self.hass.loop.time() - self._last_observation > _FEEDBACK_INTERVAL
+                if self._identity_lost or (owner is None and (stale or self._observed_host != self.client.host)):
+                    async with asyncio.timeout(_STOP_IO_TIMEOUT):
+                        move.status = await self._read_and_publish()
+                acknowledged = False
+                try:
+                    async with asyncio.timeout(_STOP_IO_TIMEOUT):
+                        await self._send(channel, "stop", move.status)
+                    acknowledged = True
+                except (NotCelloError, UnsupportedControlError):
+                    raise
+                except (TimeoutError, CelloError):
+                    pass  # The device may already have stopped.
+                async with asyncio.timeout(_STOP_IO_TIMEOUT):
+                    move.status = await self._read_and_publish()
+                shutter = move.status.shutters.get(channel)
+                if shutter and shutter.state == "stop" and acknowledged:
+                    return
+                if shutter and shutter.state in ("stop", "up", "down") and shutter.state != move.direction:
+                    # A lost STOP followed by a stale "stop" or opposite direction
+                    # is indistinguishable from a new wall command in one sample.
+                    await asyncio.sleep(0.1)
+                    async with asyncio.timeout(_STOP_IO_TIMEOUT):
+                        move.status = await self._read_and_publish()
+                    follow_up = move.status.shutters.get(channel)
+                    if follow_up and follow_up.state == shutter.state:
+                        return
+            except IncompleteStatusError as err:
+                error = err
+            except (NotCelloError, UnsupportedControlError):
+                raise
+            except (TimeoutError, CelloError) as err:
+                error = err
+        raise CelloError("The Cello did not confirm the shutter stop") from error
 
     async def _finish_move(self, channel: int, move: _Movement) -> None:
         send_stop = True
@@ -304,8 +364,10 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
             self._movements.pop(channel, None)
 
     async def _wait_for_target(self, channel: int, move: _Movement) -> bool:
-        """Return false when a wall command has already stopped or reversed the drive."""
+        """Preserve the stop deadline across failed reads or stale motion reports."""
+        opposite_seen = False
         observed_moving = False
+        stopped_at = None
         while not move.halt.is_set():
             remaining = move.deadline - self.hass.loop.time()
             if remaining <= 0:
@@ -313,35 +375,49 @@ class CelloCoordinator(DataUpdateCoordinator[CelloStatus]):
             shutter = move.status.shutters[channel]
             current = shutter.tilt if move.tilt else shutter.position
             eta = move.travel * abs(move.target - current) / 100
-            wait = min(_FEEDBACK_INTERVAL, remaining, eta)
+            wait = min(_FEEDBACK_INTERVAL, remaining, eta or _FEEDBACK_INTERVAL)
+            if opposite_seen or stopped_at is not None:
+                wait = min(wait, 0.1)
             try:
                 async with asyncio.timeout(wait):
                     await move.halt.wait()
             except TimeoutError:
                 pass
-            # For short slat strokes the stop comes before the first feedback poll.
             if move.halt.is_set() or self.hass.loop.time() >= move.deadline:
                 break
             try:
                 async with asyncio.timeout_at(min(move.deadline, self.hass.loop.time() + 1)):
-                    move.status = await self._read_and_publish()
-            except TimeoutError:
-                break
-            shutter = move.status.shutters.get(channel)
+                    status = await self._read_and_publish()
+            except IncompleteStatusError:
+                continue
+            except NotCelloError:
+                raise
+            except (TimeoutError, CelloError):
+                continue
+            shutter = status.shutters.get(channel)
             if not shutter or shutter.state is None or (move.tilt and not shutter.has_slats):
                 break
             actual = shutter.tilt if move.tilt else shutter.position
             if actual is None:
                 break
-            if shutter.state == "stop":
-                # Some firmwares first return the pre-command state. Keep the
-                # STOP deadline until movement was positively observed.
-                if observed_moving:
+            move.status = status
+            if shutter.state in ("up", "down") and shutter.state != move.direction:
+                # One delayed sample can still describe the preceding command.
+                if opposite_seen:
                     return False
-            elif shutter.state != move.direction:
-                return False
-            else:
+                opposite_seen = True
+                stopped_at = None
+                continue
+            opposite_seen = False
+            if shutter.state == move.direction:
                 observed_moving = True
+                stopped_at = None
+            elif observed_moving:
+                # A wall stop ends this target. Preserve an explicit STOP in
+                # case stationary readings lag a physically moving drive.
+                if stopped_at == actual:
+                    break
+                stopped_at = actual
             if ((move.direction == "up" and actual >= move.target)
                     or (move.direction == "down" and actual <= move.target)):
                 break

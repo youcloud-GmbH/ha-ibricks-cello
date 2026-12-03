@@ -54,6 +54,10 @@ class NotCelloError(CelloError):
     """The response does not identify this Cello."""
 
 
+class IncompleteStatusError(NotCelloError):
+    """An unreadable status document does not identify a different device."""
+
+
 class UnsupportedControlError(CelloError):
     """The requested command is absent or cannot be applied to this channel."""
 
@@ -339,6 +343,8 @@ def _status_document(body: bytes) -> dict:
         if isinstance(data, dict):
             return data
         break
+    if text.lstrip().startswith("{") or not text.strip():
+        raise IncompleteStatusError(error)
     raise NotCelloError(error)
 
 

@@ -1,5 +1,6 @@
 """Exercise Cello command dispatch and shutter regulation with the HA coordinator."""
 
+import asyncio
 from asyncio import CancelledError
 from dataclasses import replace
 import json
@@ -13,6 +14,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.ibricks_cello.client import CelloClient, CelloError, CelloStatus, ShutterStatus, parse_status
 from custom_components.ibricks_cello.coordinator import CelloCoordinator
+from custom_components.ibricks_cello.cover import CelloBlind
 
 
 class Motor:
@@ -49,6 +51,68 @@ class Motor:
         check_identity(self.status)
         self.commands.append(command)
         return self.status
+
+
+class RestBlind:
+    """Model a 1.1.2920 blind that moves until STOP or an end stop, independently of polling."""
+
+    stroke = 2.0
+
+    def __init__(self):
+        self.loop = asyncio.get_running_loop()
+        self.anchor = 100.0
+        self.started = self.loop.time()
+        self.direction = "stop"
+        self.log = []
+        self.corrupt_next_feedback = False
+        self.unconfirmed_stop = None
+        self.next_reported_state = None
+        self.report_after_loss = None
+        self.motion_seen = asyncio.Event()
+        self.device_id = "iBC2G114335C000008"
+
+    @property
+    def opening(self):
+        sign = {"up": 1, "down": -1, "stop": 0}[self.direction]
+        distance = (self.loop.time() - self.started) * 100 / self.stroke
+        return min(100.0, max(0.0, self.anchor + sign * distance))
+
+    async def request(self, path, *, action=False, read_action_body=False):
+        if path == "help":
+            return b"/rest?shutter_0=up /rest?shutter_0=down /rest?shutter_0=stop"
+        if path == "rest":
+            if self.corrupt_next_feedback and self.direction != "stop":
+                self.corrupt_next_feedback = False
+                self.log.append("truncated")
+                return b'{"device_type":"CELLO","shutter_0":{"act_pos":'
+            state = self.next_reported_state or self.direction
+            self.log.append(f"stale {state}" if self.next_reported_state else "status")
+            self.next_reported_state = None
+            if state == self.direction and state in ("up", "down"):
+                self.motion_seen.set()
+            return json.dumps({
+                "device_type": "CELLO", "device_subtype": "2S", "device_id": self.device_id,
+                "sw_version": "1.1.2920",
+                "shutter_0": {"state": state, "active": "1",
+                              "act_pos": f"{100 - self.opening:.2f}",
+                              "time_up": str(self.stroke), "time_dn": str(self.stroke)},
+            }).encode()
+        if not action or not path.startswith("rest?shutter_0="):
+            raise AssertionError(f"Unexpected request {path}")
+        direction = path.split("=")[1]
+        if direction == "stop" and self.unconfirmed_stop == "lost":
+            self.unconfirmed_stop = None
+            self.next_reported_state = self.report_after_loss
+            self.log.append("lost stop")
+            raise CelloError("Delivery unconfirmed")
+        self.anchor = self.opening
+        self.started = self.loop.time()
+        self.direction = direction
+        self.log.append(direction)
+        if direction == "stop" and self.unconfirmed_stop == "delivered":
+            self.unconfirmed_stop = None
+            raise CelloError("Acknowledgement lost after stopping")
+        return b""
 
 
 class CoordinatorTest(IsolatedAsyncioTestCase):
@@ -97,6 +161,160 @@ class CoordinatorTest(IsolatedAsyncioTestCase):
         self.assertEqual(paths, ["rest", "help"])
         paths.clear()
         return document, paths
+
+    async def use_slider(self):
+        motor = RestBlind()
+        client = CelloClient(None, self.motor.host, expected_mac=self.motor.status.mac)
+        client._request = motor.request
+        self.coordinator.client = client
+        self.entry.data["host"] = client.host
+        await self.coordinator.async_refresh()
+        self.enterContext(patch("custom_components.ibricks_cello.coordinator._FEEDBACK_INTERVAL", 0.025))
+        return motor, CelloBlind(self.entry, 0)
+
+    async def test_slider_follow_on_target_stops_at_30_after_50(self):
+        motor, cover = await self.use_slider()
+        for target in [50, 30]:
+            await cover.async_set_cover_position(position=target)
+            await self.coordinator._movements[0].task
+            self.assertEqual(motor.direction, "stop")
+            self.assertAlmostEqual(motor.opening, target, delta=4)
+            self.assertAlmostEqual(cover.current_cover_position, motor.opening, delta=1)
+        commands = [request for request in motor.log if request != "status"]
+        self.assertEqual(commands, ["down", "stop", "down", "stop"])
+
+    async def test_slider_partial_initial_reply_is_read_again_before_starting(self):
+        motor, cover = await self.use_slider()
+        client = self.coordinator.client
+
+        async def partial_first_read(path, **kwargs):
+            self.assertEqual(path, "rest")
+            client._request = motor.request
+            return b'{"device_type":'
+
+        client._request = partial_first_read
+        await cover.async_set_cover_position(position=85)
+        await self.coordinator._movements[0].task
+        self.assertEqual(motor.log.count("down"), 1)
+        self.assertAlmostEqual(motor.opening, 85, delta=4)
+
+    async def test_slider_can_leave_endpoint_with_latched_direction(self):
+        self.motor.report(position=100, state="up")
+
+        async def latched_after_stop(channel, direction, *, check_identity, status=None):
+            self.assertEqual(direction, "stop")
+            self.motor.commands.append(direction)
+            return self.motor.status
+
+        self.motor.async_shutter = latched_after_stop
+        await self.coordinator.async_set_position(0, 50)
+        self.motor.report(state="down", position=50)
+        await self.coordinator._movements[0].task
+        self.assertEqual(self.motor.commands, ["stop", "down", "stop"])
+
+    async def test_slider_latest_target_replaces_in_flight_targets(self):
+        motor, cover = await self.use_slider()
+        await cover.async_set_cover_position(position=15)
+        await asyncio.sleep(0.20)
+        await cover.async_set_cover_position(position=55)
+        await cover.async_set_cover_position(position=95)
+        await self.coordinator._movements[0].task
+        self.assertEqual(motor.direction, "stop")
+        self.assertAlmostEqual(motor.opening, 95, delta=4)
+        self.assertFalse(self.coordinator._movements)
+
+    async def check_slider_truncated_feedback(self, *, owner):
+        motor, cover = await self.use_slider()
+        self.address.return_value = owner
+        await cover.async_set_cover_position(position=50)
+        await self.coordinator._movements[0].task
+        self.assertAlmostEqual(motor.opening, 50, delta=4)
+        motor.log.clear()
+        motor.corrupt_next_feedback = True
+        await cover.async_set_cover_position(position=30)
+        await self.coordinator._movements[0].task
+        self.assertIn("truncated", motor.log)
+        self.assertEqual(motor.direction, "stop", motor.log)
+        self.assertEqual(motor.log.count("down"), 1, motor.log)
+        self.assertAlmostEqual(motor.opening, 30, delta=4)
+        if owner is None:
+            between_fault_and_stop = motor.log[motor.log.index("truncated") + 1:motor.log.index("stop")]
+            self.assertIn("status", between_fault_and_stop)
+
+    async def test_slider_bad_feedback_with_known_owner_keeps_stop(self):
+        await self.check_slider_truncated_feedback(owner=True)
+
+    async def test_slider_bad_feedback_reidentifies_an_unknown_owner_before_stop(self):
+        await self.check_slider_truncated_feedback(owner=None)
+
+    async def test_slider_unconfirmed_stop_recovers_when_verified_motor_still_moves(self):
+        motor, cover = await self.use_slider()
+        motor.unconfirmed_stop = "lost"
+        await cover.async_set_cover_position(position=70)
+        await self.coordinator._movements[0].task
+        self.assertEqual(motor.direction, "stop", motor.log)
+        self.assertEqual(motor.log.count("down"), 1)
+        self.assertEqual(motor.log.count("lost stop"), 1)
+        self.assertGreater(motor.opening, 0)
+
+    async def test_slider_unconfirmed_stop_with_one_stale_confirmation(self):
+        for stale_state in ("up", "stop"):
+            with self.subTest(state=stale_state):
+                motor, cover = await self.use_slider()
+                motor.unconfirmed_stop = "lost"
+                motor.report_after_loss = stale_state
+                await cover.async_set_cover_position(position=90)
+                await self.coordinator._movements[0].task
+                self.assertIn(f"stale {stale_state}", motor.log)
+                self.assertEqual(motor.direction, "stop", motor.log)
+                self.assertEqual(motor.log.count("down"), 1)
+                self.assertGreater(motor.opening, 0)
+
+    async def test_slider_one_stale_stop_during_motion_does_not_abandon_target(self):
+        motor, cover = await self.use_slider()
+        await cover.async_set_cover_position(position=75)
+        await asyncio.wait_for(motor.motion_seen.wait(), timeout=0.5)
+        motor.next_reported_state = "stop"
+        await self.coordinator._movements[0].task
+        self.assertIn("stale stop", motor.log)
+        self.assertEqual(motor.direction, "stop", motor.log)
+        self.assertAlmostEqual(motor.opening, 75, delta=4)
+
+    async def test_slider_persistent_wall_stop_releases_channel_for_new_target(self):
+        motor, cover = await self.use_slider()
+        await cover.async_set_cover_position(position=10)
+        await asyncio.wait_for(motor.motion_seen.wait(), timeout=0.5)
+        motor.anchor = motor.opening
+        motor.direction = "stop"  # The physical wall control stops the motor.
+        task = self.coordinator._movements[0].task
+        await asyncio.wait_for(asyncio.shield(task), timeout=0.75)
+        self.assertFalse(self.coordinator._movements)
+        self.assertEqual(motor.log.count("down"), 1)
+        # A stationary wall stop may be confirmed with an idempotent STOP.
+        self.assertLessEqual(motor.log.count("stop"), 1)
+        await cover.async_set_cover_position(position=80)
+        await self.coordinator._movements[0].task
+        self.assertEqual(motor.direction, "stop")
+        self.assertAlmostEqual(motor.opening, 80, delta=4)
+
+    async def test_slider_does_not_replay_a_delivered_stop_after_lost_ack(self):
+        motor, cover = await self.use_slider()
+        motor.unconfirmed_stop = "delivered"
+        await cover.async_set_cover_position(position=80)
+        await self.coordinator._movements[0].task
+        self.assertEqual(motor.direction, "stop")
+        self.assertEqual(motor.log.count("stop"), 1)
+        self.assertEqual(motor.log.count("down"), 1)
+
+    async def test_slider_recovery_does_not_stop_another_device(self):
+        motor, cover = await self.use_slider()
+        self.address.return_value = None
+        await cover.async_set_cover_position(position=80)
+        motor.corrupt_next_feedback = True
+        motor.device_id = "iBC2G114335C000009"
+        await self.coordinator._movements[0].task
+        self.assertIn("truncated", motor.log)
+        self.assertNotIn("stop", motor.log)
 
     async def test_recent_confirmed_poll_skips_preread_and_publishes_actual_state(self):
         _, paths = await self.use_rest_device()
