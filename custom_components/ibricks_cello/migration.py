@@ -2,10 +2,9 @@
 
 import re
 
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ENTITY_ID, CONF_MAC, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import entity_registry as er
 
 from .client import CENTRAL_COMMANDS, CelloStatus
@@ -26,10 +25,19 @@ def disable_existing_night_light(hass: HomeAssistant, entry: ConfigEntry) -> Non
         registry.async_update_entity(entity_id, disabled_by=er.RegistryEntryDisabler.INTEGRATION)
 
 
-async def migrate_controls(hass: HomeAssistant, entry: ConfigEntry, status: CelloStatus) -> None:
+def helper_sources(hass: HomeAssistant) -> set[str]:
+    """Switch as X stores its source as a registry ID or an older entity ID."""
+    return {
+        source for helper in hass.config_entries.async_entries("switch_as_x")
+        if isinstance(source := helper.options.get(CONF_ENTITY_ID), str)
+    }
+
+
+def migrate_controls(hass: HomeAssistant, entry: ConfigEntry, status: CelloStatus) -> None:
     """Only touch 1.x rows belonging to this verified hardware and config entry."""
     registry = er.async_get(hass)
     prefix = entry.data[CONF_MAC].replace(":", "") + "_"
+    sources = helper_sources(hass)
     old_buttons = {f"central_{command}" for command in CENTRAL_COMMANDS}
     for source in er.async_entries_for_config_entry(registry, entry.entry_id):
         if source.platform != DOMAIN or not source.unique_id.startswith(prefix):
@@ -41,53 +49,27 @@ async def migrate_controls(hass: HomeAssistant, entry: ConfigEntry, status: Cell
             registry.async_remove(source.entity_id)
         elif source.domain == Platform.SWITCH and (match := re.fullmatch(r"relais_(\d+)", suffix)):
             if int(match[1]) in status.relays:
-                await _migrate_relay(hass, registry, entry, source)
+                _ensure_native_light(registry, entry, source)
+                if source.id not in sources and source.entity_id not in sources:
+                    registry.async_remove(source.entity_id)
 
 
-async def _migrate_relay(hass, registry, entry, source) -> None:
-    """Preserve the ID, room, name and HomeKit identity of an existing light helper."""
-    wrappers = [
-        helper for helper in hass.config_entries.async_entries("switch_as_x")
-        if helper.options.get(CONF_ENTITY_ID) in (source.entity_id, source.id)
-    ]
-    native = registry.async_get_entity_id(Platform.LIGHT, DOMAIN, source.unique_id)
-    if wrappers:
-        if len(wrappers) != 1:
-            return
-        helper = wrappers[0]
-        if helper.options.get("target_domain") != Platform.LIGHT or helper.options.get("invert"):
-            return
-        rows = er.async_entries_for_config_entry(registry, helper.entry_id)
-        if native and not rows:
-            # Resume after the light was adopted but its empty helper still exists.
-            await hass.config_entries.async_remove(helper.entry_id)
-        elif len(rows) == 1 and not native:
-            light = rows[0]
-            if light.domain != Platform.LIGHT or light.platform != "switch_as_x" or helper.disabled_by:
-                return
-            if helper.state != ConfigEntryState.NOT_LOADED:
-                if not helper.state.recoverable or not await hass.config_entries.async_unload(helper.entry_id):
-                    raise ConfigEntryNotReady("Waiting for the existing Cello light helper to unload")
-            registry.async_update_entity_platform(
-                light.entity_id, DOMAIN, new_config_entry_id=entry.entry_id,
-                new_unique_id=source.unique_id, new_device_id=source.device_id,
-            )
-            await hass.config_entries.async_remove(helper.entry_id)
-        else:
-            # Keep a source used by a custom helper; the new native light is independent.
-            return
-    elif not native:
-        light = registry.async_get_or_create(
-            Platform.LIGHT, DOMAIN, source.unique_id, config_entry=entry,
-            suggested_object_id=source.entity_id.split(".", 1)[1], device_id=source.device_id,
-            disabled_by=source.disabled_by, has_entity_name=True,
-        )
-        registry.async_update_entity(
-            light.entity_id, name=source.name, icon=source.icon, area_id=source.area_id,
-            aliases=list(source.aliases), labels=set(source.labels),
-            hidden_by=source.hidden_by if source.hidden_by == er.RegistryEntryHider.USER else None,
-        )
-        for assistant in ("conversation", "cloud.alexa", "cloud.google_assistant"):
-            if assistant in source.options:
-                registry.async_update_entity_options(light.entity_id, assistant, source.options[assistant])
-    registry.async_remove(source.entity_id)
+def _ensure_native_light(
+    registry: er.EntityRegistry, entry: ConfigEntry, source: er.RegistryEntry
+) -> None:
+    """Carry the old Cello switch's customizations over to a new native light."""
+    if registry.async_get_entity_id(Platform.LIGHT, DOMAIN, source.unique_id):
+        return
+    light = registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, source.unique_id, config_entry=entry,
+        suggested_object_id=source.entity_id.split(".", 1)[1], device_id=source.device_id,
+        disabled_by=source.disabled_by, has_entity_name=True,
+    )
+    registry.async_update_entity(
+        light.entity_id, name=source.name, icon=source.icon, area_id=source.area_id,
+        aliases=list(source.aliases), labels=set(source.labels),
+        hidden_by=source.hidden_by if source.hidden_by == er.RegistryEntryHider.USER else None,
+    )
+    for assistant in ("conversation", "cloud.alexa", "cloud.google_assistant"):
+        if assistant in source.options:
+            registry.async_update_entity_options(light.entity_id, assistant, source.options[assistant])

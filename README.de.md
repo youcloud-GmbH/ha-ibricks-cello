@@ -82,7 +82,11 @@ Wenn du die Geräte auch in Apple Home bedienen möchtest, gib ihre Entitäten �
 
 ## Umstieg von 1.x
 
-Ab Version 2.x werden Relais als native Leuchten eingerichtet. Die bisherigen Auf/Stopp- und Ab/Stopp-Taster werden durch Storen-Entitäten ersetzt. Passe Automationen an, die alte Schalter oder Taster ansprechen. Einfache «Schalter als Leuchte»-Helfer ohne Invertierung können mit ihrer bisherigen Leuchten-ID übernommen werden. Hast du das frühere MAC-basierte YAML-Relaispaket eingerichtet, entferne darin die Konfiguration für jene Cellos, die diese Integration übernehmen soll.
+Ab Version 2.x werden Relais als native Leuchten eingerichtet. Die bisherigen Auf/Stopp- und Ab/Stopp-Taster werden durch Storen-Entitäten ersetzt. Passe Automationen an, die alte Schalter oder Taster ansprechen. Bestehende «Schalter als X»-Helfer funktionieren nach dem Upgrade mit ihrem bisherigen Cello-Schalter weiter.
+
+Um einen einfachen, nicht invertierten Leuchten-Helfer zu ersetzen, öffne **Einstellungen → Geräte & Dienste → iBricks Cello** und wähle beim betreffenden Cello **Konfigurieren**. Wähle den Helfer aus und prüfe die angezeigten Entitäts-IDs. Erst wenn du bestätigst, wird die Helfer-Leuchte zur nativen Cello-Leuchte. Sie behält ihre ID und ihre Einstellungen. Automationen, die diese Leuchte verwenden, funktionieren weiter. Der Assistent entfernt den gewählten Helfer, seinen alten Quellschalter und die in der Vorschau aufgeführte separate Cello-Leuchte. Verweise auf entfernte Entitäten musst du anpassen. Für weitere Helfer kannst du den Vorgang wiederholen. Bereits übernommene Leuchten sind fertig eingerichtet.
+
+Hast du das frühere MAC-basierte YAML-Relaispaket eingerichtet, entferne darin die Konfiguration für jene Cellos, die diese Integration übernehmen soll.
 
 ## Fehler melden
 

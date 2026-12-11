@@ -10,6 +10,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .entity import CelloEntity, add_channels
+from .migration import helper_sources
 
 
 async def async_setup_entry(
@@ -21,10 +22,9 @@ async def async_setup_entry(
         lambda status: status.central_commands,
         lambda command: [CelloCentralSwitch(entry, command)],
     )
-    # A custom helper (e.g. a relay used as a fan) still needs its original
-    # source switch. Ordinary relays are registered solely as native lights.
+    # A Switch as X helper needs its original source even after upgrading.
     registry = er.async_get(hass)
-    sources = {helper.options.get("entity_id") for helper in hass.config_entries.async_entries("switch_as_x")}
+    sources = helper_sources(hass)
     for channel in entry.runtime_data.data.relays:
         unique_id = f"{entry.data['mac'].replace(':', '')}_relais_{channel}"
         if entity_id := registry.async_get_entity_id("switch", DOMAIN, unique_id):
@@ -34,7 +34,7 @@ async def async_setup_entry(
 
 
 class LegacyHelperSource(CelloEntity, SwitchEntity):
-    """A pre-existing switch used by a helper that cannot become a Cello light."""
+    """A pre-existing Cello relay switch still referenced by a helper."""
 
     def __init__(self, entry: ConfigEntry, channel: int) -> None:
         super().__init__(entry, channel, f"relais_{channel}")

@@ -82,7 +82,11 @@ To use these devices in Apple Home, share their entities through Home Assistant�
 
 ## Upgrading from 1.x
 
-The 2.x integration exposes relay outputs as native lights and replaces the directional blind buttons with covers. Update automations that call the old switch or button entities. Existing simple, non-inverted “Switch as Light” helpers can be adopted with their light entity IDs. If you used the older MAC-based YAML relay package, remove its configuration for modules you want this integration to manage.
+The 2.x integration exposes relay outputs as native lights and replaces the directional blind buttons with covers. Update automations that call the old switch or button entities. Existing Switch as X helpers keep working through their original Cello switch after the upgrade.
+
+To replace a simple, non-inverted light helper, open **Settings → Devices & services → iBricks Cello** and choose **Configure** on the individual Cello. Select the helper and review the entity IDs before confirming. Its light keeps the same entity ID and settings, so automations using that light keep working. The wizard removes the selected helper, the old source switch and the separate native light listed in the preview. Update references to either removed entity. Repeat for any other helper you want to replace. Previously migrated lights need no action.
+
+If you used the older MAC-based YAML relay package, remove its configuration for modules you want this integration to manage.
 
 ## Reporting a problem
 

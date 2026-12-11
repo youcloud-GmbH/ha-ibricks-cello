@@ -25,6 +25,30 @@
       "no_controls": "The module reports no supported controls or measurements."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Migrate a light helper",
+        "description": "Choose a Switch as X light helper for this Cello to review the proposed changes. You can also keep using the helper as it is.",
+        "data": {
+          "helper": "Light helper"
+        }
+      },
+      "confirm": {
+        "title": "Replace this helper?",
+        "description": "Home Assistant will remove the helper **{helper}**. Its light **{light}** will become the native Cello light, keeping its entity ID and settings.\n\nThe old source switch **{source}** will be removed. Any separate native Cello light shown here will also be removed: **{native}**. Update any automations or dashboards that use these removed IDs to use **{light}**.",
+        "data": {
+          "confirm": "Replace this helper and remove the listed entities"
+        }
+      }
+    },
+    "abort": {
+      "no_helpers": "No eligible light helpers were found for this Cello. A helper can be migrated when the Cello and a single, enabled, non-inverted Switch as X light helper for the relay are loaded. Native lights already work without migration.",
+      "selection_changed": "The helper or its Cello entities changed. Open Configure again to review the current selection.",
+      "adoption_failed": "The migration could not finish normally. Check the Cello entities and Home Assistant log before trying again.",
+      "not_confirmed": "You cancelled the migration."
+    }
+  },
   "entity": {
     "light": {
       "relay": {

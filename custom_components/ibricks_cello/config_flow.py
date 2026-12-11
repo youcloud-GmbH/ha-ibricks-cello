@@ -1,5 +1,6 @@
 """Opt in to automatic discovery and verify each Cello before adding it."""
 
+import logging
 from time import monotonic
 
 import voluptuous as vol
@@ -7,6 +8,8 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_MAC, CONF_MODEL
+from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
@@ -19,7 +22,11 @@ from .discovery import (
     normalized_mac,
     observed_devices,
 )
+from .helper_adoption import AdoptionCandidate, adoption_candidates, async_adopt_helper
 from .legacy import has_yaml_relays
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class CelloConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -27,6 +34,16 @@ class CelloConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
     MINOR_VERSION = 4
+
+    @classmethod
+    @callback
+    def async_supports_options_flow(cls, config_entry: config_entries.ConfigEntry) -> bool:
+        return CONF_MAC in config_entry.data
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: config_entries.ConfigEntry) -> config_entries.OptionsFlow:
+        return CelloOptionsFlow()
 
     async def async_step_user(self, user_input=None) -> ConfigFlowResult:
         """Start discovery once, or select another network device."""
@@ -124,3 +141,58 @@ class CelloConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured(updates=data)
         suffix = mac.replace(":", "")[-6:].upper()
         return self.async_create_entry(title=f"Cello {status.model} · {suffix}", data=data)
+
+
+class CelloOptionsFlow(config_entries.OptionsFlow):
+    """Offer an optional, explicitly confirmed migration for one named helper."""
+
+    def __init__(self) -> None:
+        self._candidates: dict[str, AdoptionCandidate] = {}
+        self._selected: AdoptionCandidate | None = None
+
+    async def async_step_init(self, user_input=None) -> ConfigFlowResult:
+        if user_input is not None:
+            self._selected = self._candidates.get(user_input["helper"])
+            if self._selected is None:
+                return self.async_abort(reason="selection_changed")
+            return await self.async_step_confirm()
+
+        self._candidates = adoption_candidates(self.hass, self.config_entry)
+        if not self._candidates:
+            return self.async_abort(reason="no_helpers")
+        choices = {
+            key: f"{item.helper_title} ({item.helper_entity_id})"
+            for key, item in self._candidates.items()
+        }
+        return self.async_show_form(
+            step_id="init", data_schema=vol.Schema({vol.Required("helper"): vol.In(choices)})
+        )
+
+    async def async_step_confirm(self, user_input=None) -> ConfigFlowResult:
+        candidate = self._selected
+        if candidate is None or (
+            adoption_candidates(self.hass, self.config_entry).get(candidate.helper_entry_id)
+            != candidate
+        ):
+            return self.async_abort(reason="selection_changed")
+
+        if user_input is not None:
+            if user_input.get("confirm") is not True:
+                return self.async_abort(reason="not_confirmed")
+            try:
+                await async_adopt_helper(self.hass, self.config_entry, candidate)
+            except HomeAssistantError as err:
+                _LOGGER.warning("Could not finish migrating %s: %s", candidate.helper_entity_id, err)
+                return self.async_abort(reason="adoption_failed")
+            return self.async_create_entry(title="", data=dict(self.config_entry.options))
+
+        return self.async_show_form(
+            step_id="confirm",
+            description_placeholders={
+                "helper": candidate.helper_title,
+                "light": candidate.helper_entity_id,
+                "source": candidate.source_entity_id,
+                "native": candidate.native_entity_id or "—",
+            },
+            data_schema=vol.Schema({vol.Required("confirm", default=False): bool}),
+        )

@@ -25,6 +25,30 @@
       "no_controls": "Das Modul meldet keine unterstützten Funktionen oder Messwerte."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Leuchten-Helfer übernehmen",
+        "description": "Wähle für diesen Cello einen «Schalter als Leuchte»-Helfer aus. Im nächsten Schritt siehst du die geplanten Änderungen. Du kannst den Helfer auch wie bisher weiterverwenden.",
+        "data": {
+          "helper": "Leuchten-Helfer"
+        }
+      },
+      "confirm": {
+        "title": "Diesen Helfer ersetzen?",
+        "description": "Home Assistant entfernt den Helfer **{helper}**. Seine Leuchte **{light}** wird zur nativen Cello-Leuchte. Sie behält ihre Entitäts-ID und ihre Einstellungen.\n\nDer bisherige Quellschalter **{source}** wird entfernt. Eine hier aufgeführte separate Cello-Leuchte wird ebenfalls entfernt: **{native}**. Stelle Automationen und Dashboards, die eine der entfernten IDs verwenden, auf **{light}** um.",
+        "data": {
+          "confirm": "Diesen Helfer ersetzen und die aufgeführten Entitäten entfernen"
+        }
+      }
+    },
+    "abort": {
+      "no_helpers": "Für diesen Cello gibt es aktuell keinen geeigneten Leuchten-Helfer. Zur Übernahme müssen der Cello und genau ein aktiver, nicht invertierter «Schalter als Leuchte»-Helfer für das betreffende Relais geladen sein. Bereits native Leuchten sind fertig eingerichtet.",
+      "selection_changed": "Der Helfer oder seine Cello-Entitäten haben sich geändert. Öffne «Konfigurieren» erneut, um die aktuelle Auswahl zu sehen.",
+      "adoption_failed": "Die Übernahme konnte nicht regulär abgeschlossen werden. Prüfe vor einem erneuten Versuch die Cello-Entitäten und das Home-Assistant-Protokoll.",
+      "not_confirmed": "Du hast die Übernahme abgebrochen."
+    }
+  },
   "entity": {
     "light": {
       "relay": {

@@ -4,7 +4,7 @@ from types import MappingProxyType
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
-from homeassistant.config_entries import ConfigEntry, ConfigEntries, ConfigEntryState
+from homeassistant.config_entries import ConfigEntry, ConfigEntries, ConfigEntryDisabler, ConfigEntryState
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 
 import test_integration as fixture
@@ -15,7 +15,9 @@ HOST = "192.0.2.30"
 DOMAIN = fixture.DOMAIN
 
 
-class MigrationTest(IsolatedAsyncioTestCase):
+class MigrationFixture:
+    """Set up genuine legacy rows, Cello entries and Switch as X helpers."""
+
     async def asyncSetUp(self):
         await fixture.IntegrationTest.asyncSetUp(self)
         self.hosts[HOST] = fixture.Module(MAC, "2R1H", {0: True, 1: False})
@@ -53,14 +55,27 @@ class MigrationTest(IsolatedAsyncioTestCase):
         self.assertEqual(wrapper.domain, target_domain)
         return helper, wrapper
 
-    async def test_adopts_existing_light_and_preserves_user_settings(self):
+
+class MigrationTest(MigrationFixture, IsolatedAsyncioTestCase):
+    async def test_preserves_light_helper_and_migrates_only_cello_entities(self):
         source = self.old_row("switch", "relais_0")
+        source = self.registry.async_update_entity(
+            source.entity_id, name="Kitchen circuit", icon="mdi:lightbulb", area_id=self.area,
+            aliases=["Kitchen circuit alias"], labels={"circuit"},
+        )
+        self.registry.async_update_entity_options(source.entity_id, "conversation", {"should_expose": False})
         spare = self.old_row("switch", "relais_1", disabled_by=er.RegistryEntryDisabler.USER)
         self.registry.async_update_entity(spare.entity_id, name="Spare lamp", area_id=self.area)
         helper, light = await self.helper(source, use_uuid=True)
+        light = self.registry.async_update_entity(light.entity_id, new_entity_id="light.kitchen_ceiling")
+        await self.hass.async_block_till_done()
         light = self.registry.async_update_entity(
-            light.entity_id, new_entity_id="light.kitchen_ceiling", name="Kitchen ceiling",
+            light.entity_id, name="Kitchen ceiling",
             area_id=self.area, icon="mdi:ceiling-light", aliases=["Kitchen lamp"],
+        )
+        helper_options = dict(helper.options)
+        unload = self.enterContext(
+            patch.object(ConfigEntries, "async_unload", autospec=True, side_effect=ConfigEntries.async_unload)
         )
         old_buttons = [self.old_row("button", "central_" + c).entity_id for c in ("alloff", "allup", "alldown")]
         old_buttons += [self.old_row("button", f"shutter_0_{d}").entity_id for d in ("up", "down")]
@@ -70,21 +85,33 @@ class MigrationTest(IsolatedAsyncioTestCase):
         await self.hass.async_block_till_done()
         self.assertEqual(self.cello.state, ConfigEntryState.LOADED)
         self.assertEqual(self.cello.minor_version, 4)
+        native_id = self.registry.async_get_entity_id("light", DOMAIN, source.unique_id)
         for attempt in range(2):
             with self.subTest(reload=attempt):
-                adopted = self.registry.async_get(light.entity_id)
-                self.assertEqual(adopted.id, light.id)
-                self.assertEqual(adopted.unique_id, source.unique_id)
-                self.assertEqual(adopted.platform, DOMAIN)
-                self.assertEqual(adopted.config_entry_id, self.cello.entry_id)
-                self.assertEqual(adopted.device_id, self.device.id)
-                self.assertEqual(adopted.name, "Kitchen ceiling")
-                self.assertEqual(adopted.area_id, self.area)
-                self.assertEqual(adopted.icon, "mdi:ceiling-light")
-                self.assertIn("Kitchen lamp", adopted.aliases)
+                self.assertIs(self.hass.config_entries.async_get_entry(helper.entry_id), helper)
+                self.assertEqual(helper.state, ConfigEntryState.LOADED)
+                self.assertEqual(helper.options, helper_options)
+                wrapper, = er.async_entries_for_config_entry(self.registry, helper.entry_id)
+                self.assertEqual((wrapper.id, wrapper.entity_id, wrapper.unique_id),
+                                 (light.id, light.entity_id, light.unique_id))
+                self.assertEqual(wrapper.platform, "switch_as_x")
+                self.assertEqual(wrapper.name, "Kitchen ceiling")
+                self.assertEqual(wrapper.icon, "mdi:ceiling-light")
+                self.assertIn("Kitchen lamp", wrapper.aliases)
+                self.assertEqual(self.registry.async_get(source.entity_id).id, source.id)
+                self.assertEqual(self.hass.states.get(source.entity_id).state, "on")
                 self.assertEqual(self.hass.states.get(light.entity_id).state, "on")
-                self.assertIsNone(self.hass.config_entries.async_get_entry(helper.entry_id))
-                self.assertIsNone(self.registry.async_get(source.entity_id))
+                native = self.registry.async_get(native_id)
+                self.assertNotEqual(native.entity_id, light.entity_id)
+                self.assertEqual(native.config_entry_id, self.cello.entry_id)
+                self.assertEqual(native.device_id, self.device.id)
+                self.assertEqual(native.name, "Updated native name" if attempt else "Kitchen circuit")
+                self.assertEqual(native.icon, source.icon)
+                self.assertEqual(native.area_id, self.area)
+                self.assertEqual(native.aliases, source.aliases)
+                self.assertEqual(native.labels, source.labels)
+                self.assertEqual(native.options["conversation"], {"should_expose": False})
+                self.assertEqual(self.hass.states.get(native_id).state, "on")
                 self.assertIsNone(self.registry.async_get(spare.entity_id))
                 migrated_spare = self.registry.async_get("light.relais_1")
                 self.assertEqual(migrated_spare.disabled_by, er.RegistryEntryDisabler.USER)
@@ -97,8 +124,36 @@ class MigrationTest(IsolatedAsyncioTestCase):
                     central_id = self.registry.async_get_entity_id("switch", DOMAIN, MAC.replace(":", "") + "_central_" + command)
                     self.assertEqual(self.registry.async_get(central_id).disabled_by, er.RegistryEntryDisabler.INTEGRATION)
             if not attempt:
+                self.registry.async_update_entity(native_id, name="Updated native name")
                 self.assertTrue(await self.hass.config_entries.async_reload(self.cello.entry_id))
+                await self.hass.async_block_till_done()
+        self.assertNotIn(helper.entry_id, [call.args[1] if len(call.args) > 1 else call.kwargs.get("entry_id")
+                                          for call in unload.await_args_list])
         self.assertFalse([url for _, url in self.calls if url.query])
+        await self.hass.services.async_call("light", "turn_off", {"entity_id": light.entity_id}, blocking=True)
+        await self.hass.async_block_till_done()
+        self.assertFalse(self.hosts[HOST].relays[0])
+        self.assertEqual([url.query_string for _, url in self.calls if url.query], ["relais_0=off"])
+        for entity_id in (source.entity_id, native_id, light.entity_id):
+            self.assertEqual(self.hass.states.get(entity_id).state, "off")
+
+    async def test_keeps_empty_disabled_helper_when_native_light_already_exists(self):
+        source = self.old_row("switch", "relais_0")
+        native = self.old_row("light", "relais_0")
+        helper = ConfigEntry(
+            domain="switch_as_x", title="Disabled helper", version=1, minor_version=1, unique_id=None,
+            source="user", data={}, discovery_keys=MappingProxyType({}), subentries_data=[],
+            disabled_by=ConfigEntryDisabler.USER,
+            options={"entity_id": source.entity_id, "target_domain": "light", "invert": False},
+        )
+        await self.hass.config_entries.async_add(helper)
+        self.assertFalse(er.async_entries_for_config_entry(self.registry, helper.entry_id))
+        self.assertTrue(await self.hass.config_entries.async_setup(self.cello.entry_id))
+        self.assertIs(self.hass.config_entries.async_get_entry(helper.entry_id), helper)
+        self.assertEqual(helper.disabled_by, ConfigEntryDisabler.USER)
+        self.assertFalse(er.async_entries_for_config_entry(self.registry, helper.entry_id))
+        self.assertEqual(self.registry.async_get(source.entity_id).id, source.id)
+        self.assertEqual(self.registry.async_get(native.entity_id).id, native.id)
 
     async def test_existing_night_light_is_disabled_only_once(self):
         self.hass.config_entries.async_update_entry(self.cello, minor_version=3)
